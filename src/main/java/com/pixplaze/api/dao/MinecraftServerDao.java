@@ -219,11 +219,6 @@ public class MinecraftServerDao implements MinecraftServerApi {
         return hosts;
     }
 
-    private String resolveApiHost() {
-        final var config = plugin.getPixplazeConfig();
-        config.api().api()
-    }
-
     public Double getCurrentTps() {
         int tps = minecraftServer.get("TPS");
         float currentSmoothedTickTime = minecraftServer.call("getCurrentSmoothedTickTime");
