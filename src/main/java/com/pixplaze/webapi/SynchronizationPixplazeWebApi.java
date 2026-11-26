@@ -19,7 +19,10 @@ public final class HttpPixplazeWebApi implements PixplazeWebApi {
     public HttpPixplazeWebApi(String baseUrl) {
         this.http = new WebApiHttp(baseUrl);
         final var server = new HttpDeviceAuthorizationClient<MinecraftServerAuthorizationDetails, VerifiableAuthorizationTokenInfo>(
-                http, "MAD:MINECRAFT_SERVER", VerifiableAuthorizationTokenInfo.class);
+                http,
+                "MAD:MINECRAFT_SERVER",
+                VerifiableAuthorizationTokenInfo.class
+        );
         final var player = new HttpDeviceAuthorizationClient<MinecraftPlayerAuthorizationDetails, AuthorizationTokenInfo>(
                 http, "MAD:MINECRAFT_PLAYER", AuthorizationTokenInfo.class);
         this.authorization = new DeviceAuthorization() {
