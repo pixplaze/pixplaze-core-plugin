@@ -1,12 +1,21 @@
 package com.pixplaze.api.nms;
 
+import com.google.inject.Inject;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 
 import java.lang.reflect.InvocationTargetException;
 
 public class MinecraftServer {
+
+    private static PixplazeCorePlugin corePlugin;
+
+    @Inject
+    public MinecraftServer(PixplazeCorePlugin plugin) {
+        corePlugin = plugin;
+    }
+
     public static Object produce() throws ClassNotFoundException, InvocationTargetException, NoSuchMethodException, IllegalAccessException {
-        return produce(PixplazeCorePlugin.getInstance());
+        return produce(corePlugin);
     }
 
     public static Object produce(Object producingObject) throws ClassNotFoundException, NoSuchMethodException, InvocationTargetException, IllegalAccessException {

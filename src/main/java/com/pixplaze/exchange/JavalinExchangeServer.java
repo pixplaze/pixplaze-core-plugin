@@ -1,10 +1,17 @@
 package com.pixplaze.exchange;
 
+import com.google.inject.Inject;
+import com.google.inject.assistedinject.Assisted;
+import com.pixplaze.api.dao.MinecraftPlayerDao;
+import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.rest.PlayerController;
 import com.pixplaze.api.rest.ServerController;
 import com.pixplaze.api.websocket.ChatWebSocketController;
 import com.pixplaze.api.websocket.ConsoleWebSocketController;
+import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
+import com.pixplaze.message.ChatBuffer;
+import com.pixplaze.message.ConsoleBuffer;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
@@ -20,23 +27,42 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     /// Сколько ждать записи кадра клиенту, прежде чем считать отправку неудачной.
     private static final Duration WS_WRITE_TIMEOUT = Duration.ofSeconds(30);
 
+    private final PixplazeCorePlugin plugin;
+    private final ConsoleBuffer consoleBuffer;
+    private final ChatBuffer chatBuffer;
+    private final MinecraftServerDao serverDao;
+    private final MinecraftPlayerDao playerDao;
+
     private final Javalin javalin;
     private final String host;
     private final int port;
     private final ConsoleWebSocketController console;
     private final ChatWebSocketController chat;
-    private final PixplazeCorePlugin plugin;
     private boolean isStarted = false;
 
     /// @param host     интерфейс, на котором слушать; {@code null} — все
     /// @param verifier проверка входящих токенов: все REST-маршруты и WebSocket требуют токен
-    public JavalinExchangeServer(PixplazeCorePlugin plugin, String host, int port, PluginTokenVerifier verifier) {
+    public JavalinExchangeServer(
+            PixplazeCorePlugin plugin,
+            ConsoleBuffer consoleBuffer,
+            ChatBuffer chatBuffer,
+            PluginTokenVerifier verifier,
+            PluginAccessSolver accessSolver,
+            AccessFilter accessFilter,
+            MinecraftServerDao serverDao,
+            MinecraftPlayerDao playerDao,
+            String host,
+            int port) {
+        this.plugin = plugin;
+        this.consoleBuffer = consoleBuffer;
+        this.chatBuffer = chatBuffer;
         this.host = host;
         this.port = port;
-        this.plugin = plugin;
-        this.console = new ConsoleWebSocketController(plugin, plugin.getConsoleBuffer(), verifier);
-        this.chat = new ChatWebSocketController(plugin, plugin.getChatBuffer(), verifier);
-        this.javalin = initializeJavalin(new AccessFilter(verifier, plugin.getLogger()));
+        this.console = new ConsoleWebSocketController(plugin, consoleBuffer, verifier, accessSolver);
+        this.chat = new ChatWebSocketController(plugin, accessSolver, serverDao, playerDao, chatBuffer, verifier);
+        this.serverDao = serverDao;
+        this.playerDao = playerDao;
+        this.javalin = initializeJavalin(accessFilter);
     }
 
     private Javalin initializeJavalin(AccessFilter accessFilter) {
@@ -56,8 +82,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
                 ApiBuilder.before(accessFilter::handle);
 
                 // Регистрация контроллеров через ссылки на методы
-                new PlayerController(plugin).register();
-                new ServerController(plugin).register();
+                new PlayerController(playerDao).register();
+                new ServerController(plugin, serverDao, playerDao).register();
                 console.register();
                 chat.register();
             });

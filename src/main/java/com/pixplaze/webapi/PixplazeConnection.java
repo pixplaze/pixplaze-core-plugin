@@ -1,5 +1,7 @@
 package com.pixplaze.webapi;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
 import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.ext.OAuthException;
 import com.pixplaze.api.ext.PendingAuthorization;
@@ -43,6 +45,7 @@ import java.util.logging.Logger;
  * public address; by the stored server id (re-authorization, any operator confirms) after the tokens are lost.
  * A failed device flow is not restarted automatically: every restart shows a new code to a human.
  */
+@Singleton
 public final class PixplazeConnection implements KeySource {
 
     private static final long REFRESH_MARGIN_SECONDS = 60;
@@ -50,6 +53,7 @@ public final class PixplazeConnection implements KeySource {
     private static final long HEARTBEAT_PERIOD_TICKS = 60 * TICKS_PER_SECOND;
     private static final long FIRST_TICK_DELAY_TICKS = 5 * TICKS_PER_SECOND;
 
+    private final MinecraftServerDao serverDao;
     private final PixplazeCorePlugin plugin;
     private final Logger logger;
     private final HttpPixplazeWebApi api;
@@ -61,7 +65,6 @@ public final class PixplazeConnection implements KeySource {
     });
 
     private final PlayerAuthorization players;
-    private MinecraftServerDao dao;
     private BukkitTask heartbeatTask;
 
     /// Called on the network thread when the server has tokens: after start and after authorization.
@@ -84,8 +87,13 @@ public final class PixplazeConnection implements KeySource {
     /// Hash of the last player list web-api accepted (2xx); {@code null} after start — the list goes in full.
     private String deliveredPlayersHash;
 
-    private PixplazeConnection(PixplazeCorePlugin plugin, String webApiUrl) {
+    @Inject
+    public PixplazeConnection(
+            PixplazeCorePlugin plugin,
+            MinecraftServerDao serverDao,
+            String webApiUrl) {
         this.plugin = plugin;
+        this.serverDao = serverDao;
         this.logger = plugin.getLogger();
         this.api = new HttpPixplazeWebApi(webApiUrl);
         this.serverCredentialsStore = new ServerCredentialsStore(plugin.getDataFolder().toPath().resolve("credentials.json"));
@@ -95,15 +103,6 @@ public final class PixplazeConnection implements KeySource {
     /// Sign-in of players: shares the network thread, so player and server refreshes never overlap.
     public PlayerAuthorization players() {
         return players;
-    }
-
-    /// Connection by `pixplaze.gateway` from the config; empty — the URL is not set, the integration is off.
-    public static Optional<PixplazeConnection> create(PixplazeCorePlugin plugin) {
-        final var url = plugin.getPixplazeConfig().gateway().path();
-        if (url.isBlank()) {
-            return Optional.empty();
-        }
-        return Optional.of(new PixplazeConnection(plugin, url.trim()));
     }
 
     /// Loads the credentials and starts the heartbeat (every minute, first tick shortly after start).
@@ -219,7 +218,7 @@ public final class PixplazeConnection implements KeySource {
 
     /// Main thread: reads the heartbeat body from Bukkit API and hands it to the network thread.
     private void heartbeatTask() {
-        final var heartbeat = dao().getHeartbeatInfo();
+        final var heartbeat = serverDao.getHeartbeatInfo();
         executor.execute(() -> onTick(heartbeat));
     }
 
@@ -358,7 +357,7 @@ public final class PixplazeConnection implements KeySource {
     }
 
     private MinecraftServerInfo getServerInfo() {
-        return dao().getServerInfo(true);
+        return serverDao.getServerInfo(true);
     }
 
     private List<MinecraftServerAuthorizationDetails> buildAuthorizationDetailsCandidates(MinecraftServerInfo serverInfo) {
@@ -468,13 +467,6 @@ public final class PixplazeConnection implements KeySource {
     private void saveServerCredentials(ServerCredentials next) {
         serverCredentialsStore.save(next);
         credentials = next;
-    }
-
-    private MinecraftServerDao dao() {
-        if (dao == null) {
-            dao = new MinecraftServerDao(plugin);
-        }
-        return dao;
     }
 
     private <T> T callOnMainThread(Callable<T> call) {

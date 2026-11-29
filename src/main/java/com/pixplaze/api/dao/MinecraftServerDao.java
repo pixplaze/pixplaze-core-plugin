@@ -1,5 +1,7 @@
 package com.pixplaze.api.dao;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
 import com.pixplaze.api.dao.plugin.MinecraftPluginDao;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.MinecraftServerApi;
@@ -32,6 +34,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
+@Singleton
 public class MinecraftServerDao implements MinecraftServerApi {
 
     public static final String SERVER_ICON_NAME = "server-icon.png";
@@ -45,12 +48,17 @@ public class MinecraftServerDao implements MinecraftServerApi {
     private final MinecraftPluginDao minecraftPluginDao;
     private PlayerSnapshots playerSnapshots;
 
-    public MinecraftServerDao(PixplazeCorePlugin plugin) {
+    @Inject
+    public MinecraftServerDao(
+            PixplazeCorePlugin plugin,
+            Logger logger,
+            MinecraftPlayerDao playerDao,
+            MinecraftPluginDao pluginDao) {
         this.plugin = plugin;
-        this.logger = plugin.getLogger();
+        this.logger = logger;
         this.server = plugin.getServer();
-        this.minecraftPlayerDao = new MinecraftPlayerDao(plugin);
-        this.minecraftPluginDao = new MinecraftPluginDao(plugin);
+        this.minecraftPlayerDao = playerDao;
+        this.minecraftPluginDao = pluginDao;
         this.playerSnapshots = new PlayerSnapshots(plugin);
     }
 
@@ -74,29 +82,6 @@ public class MinecraftServerDao implements MinecraftServerApi {
                 .state(state)
                 .plugins(plugins)
                 .build();
-    }
-
-//    private void testNms() {
-//        final var serverPlayer = net.minecraft.server.MinecraftServer.getServer().getPlayerList().getPlayerByName("Emberati");
-//    }
-
-    private void testReflection() {
-        try {
-            final var minecraftServer = Reflection.provide(MinecraftServer::produce);
-            final var playerList = Reflection.wrap(minecraftServer.call("getPlayerList"));
-            final var player = Reflection.wrap(playerList.call("getPlayerByName", "Emberati"));
-            final var profile = Reflection.wrap(player.call("getGameProfile"));
-            final var properties = Reflection.wrap(profile.call("getProperties"));
-            final var propertiesMap = Reflection.wrap(properties.debug().methods().named("get").get(0).invoke(properties.getReflectedObject(), "textures"));
-            final var property = Reflection.provide(
-                    "com.mojang.authlib.properties.Property",
-                    "textures",
-                    "ewogICJ0aW1lc3RhbXAiIDogMTc0Nzc4NTc4MjI3NSwKICAicHJvZmlsZUlkIiA6ICJjMDFmM2QwYTU4Y2E0YWVhYTFiOTVjZjhmMTcyYjY2NCIsCiAgInByb2ZpbGVOYW1lIiA6ICJFbWJlcmF0aSIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9lNWFhMjA0ODRkMTM2ZTJhZGVkZDUxMjk1ZGJiN2JmNDAwNWMwY2VmYWY0OGIxOTVkMjZmNzczMDhjNDEwNDA3IgogICAgfSwKICAgICJDQVBFIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9jZDlkODJhYjE3ZmQ5MjAyMmRiZDRhODZjZGU0YzM4MmE3NTQwZTExN2ZhZTdiOWEyODUzNjU4NTA1YTgwNjI1IgogICAgfQogIH0KfQ==",
-                    "nojeWCkdmZnpLbLBAoU11p00YnMHf2W5wsv6jhavKcAmk7LHqXhYqsWEuzx9pGqmDpmUk57fl3gCm6FOgofWfp qrgaC5TLWYDTvabHKuJM2TE SjGIotvt2w1zbSplTgC3XDynMJpBIn2rVsFN6T11L70n4KH6iT5n1LNiciE5L2wqp7BEkVqORFEdialCa1gPQZx/FCuz1vGvrLiApzurX1HmNNSEPsvZQNtoTbMww99gbN9/ZlVOI0G7tiiUOhbWZ5rU07iZUZ6PYrumipE7Fwfty kHgKUyK726GTrg4XdR53GSPw1Ps9ZIvLgGRDKsDKCxorCRPHAM6tECWfaUKIxT2YRvKOdEiLe6Hh0Cd1YDBTestg4/1OS7C CXIJEVa1cuNEf2J40mTmGsYeBl2FLe3rCzl43 En4vgFPdhLnH4bKruPoTrhFot9AD9OU9e PLadwwycJezkPeb3YR/GJOTIJ63t3 0fENaorZ9qXlOHYlAWJbhRwru tZpN03fgVjr vRSzVwsupAo zjvGYDdPnlJb7nEI3pYe MEPg73qY3bFyTVbg7dj5C6981 1P0AUTDO7 1rSdwRC6Ij/iHV3mRjhlGBYq1KMHDuekuzZQK6qPJE5Im3OjeduphF3 85SvwONlBqDcLb3Me/pyl9DXf1lh/rLuvnTFc="
-            );
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
     }
 
     /// Тело heartbeat в web-api ({@link MinecraftServerHeartbeatInfo}): только то, за что отвечает плагин, —

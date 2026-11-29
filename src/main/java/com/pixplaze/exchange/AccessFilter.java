@@ -1,7 +1,8 @@
 package com.pixplaze.exchange;
 
+import com.google.inject.Inject;
 import com.pixplaze.auth.InvalidTokenException;
-import com.pixplaze.auth.PluginAccess;
+import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
 import com.pixplaze.auth.VerifierNotReadyException;
@@ -10,6 +11,7 @@ import io.javalin.http.ForbiddenResponse;
 import io.javalin.http.HandlerType;
 import io.javalin.http.ServiceUnavailableResponse;
 import io.javalin.http.UnauthorizedResponse;
+import jakarta.inject.Singleton;
 
 import java.util.Set;
 import java.util.function.Predicate;
@@ -21,15 +23,22 @@ import java.util.logging.Logger;
  * token — 401; a valid token without the right — 403; the token cannot be checked yet (server not registered,
  * keys not loaded) — 503, the client retries with the same token. WebSocket routes authorize by their first frame.
  */
+@Singleton
 public final class AccessFilter {
 
     private static final String BEARER = "Bearer ";
     private static final Set<String> WEBSOCKET_PATHS = Set.of("/console", "/chat");
 
+    private final PluginAccessSolver accessSolver;
     private final PluginTokenVerifier verifier;
     private final Logger logger;
 
-    public AccessFilter(PluginTokenVerifier verifier, Logger logger) {
+    @Inject
+    public AccessFilter(
+            PluginAccessSolver accessSolver,
+            PluginTokenVerifier verifier,
+            Logger logger) {
+        this.accessSolver = accessSolver;
         this.verifier = verifier;
         this.logger = logger;
     }
@@ -59,10 +68,10 @@ public final class AccessFilter {
     }
 
     /// Players and their data (IP, bans, whitelist) — operators; everything else — server members.
-    private static Predicate<VerifiedToken> ruleFor(String path) {
+    private Predicate<VerifiedToken> ruleFor(String path) {
         if (path.equals("/players") || path.startsWith("/players/") || path.startsWith("/server/players")) {
-            return PluginAccess::canReadPlayers;
+            return accessSolver::canReadPlayers;
         }
-        return PluginAccess::canReadServer;
+        return accessSolver::canReadServer;
     }
 }
