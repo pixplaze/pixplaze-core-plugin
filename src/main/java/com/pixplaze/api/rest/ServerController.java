@@ -21,10 +21,13 @@ public class ServerController implements ExchangeController<JavalinExchangeServe
     private final MinecraftServerDao minecraftServerDao;
     private final MinecraftPlayerDao minecraftPlayerDao;
 
-    public ServerController(PixplazeCorePlugin plugin) {
+    public ServerController(
+            PixplazeCorePlugin plugin,
+            MinecraftServerDao serverDao,
+            MinecraftPlayerDao playerDao) {
         this.plugin = plugin;
-        this.minecraftServerDao = new MinecraftServerDao(plugin);
-        this.minecraftPlayerDao = new MinecraftPlayerDao(plugin);
+        this.minecraftServerDao = serverDao;
+        this.minecraftPlayerDao = playerDao;
     }
 
     public void getServerWorlds(Context context) {

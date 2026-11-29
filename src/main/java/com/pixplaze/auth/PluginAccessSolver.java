@@ -1,5 +1,8 @@
 package com.pixplaze.auth;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.ext.data.auth.Authority;
 import org.bukkit.Bukkit;
 
@@ -8,33 +11,38 @@ import org.bukkit.Bukkit;
  * (п. 21, 28, 31 of the authorization design). Game rights are checked on {@link org.bukkit.OfflinePlayer}:
  * {@code hasPermission} exists only for online players.
  */
-public final class PluginAccess {
+@Singleton
+public final class PluginAccessSolver {
 
-    private PluginAccess() {
+    private final MinecraftPlayerDao playerDao;
+
+    @Inject
+    public PluginAccessSolver(MinecraftPlayerDao minecraftPlayerDao) {
+        playerDao = minecraftPlayerDao;
     }
 
     /// `/server`, `/server/state`, `/server/plugins/*`: a server member, or web-api itself.
-    public static boolean canReadServer(VerifiedToken token) {
+    public boolean canReadServer(VerifiedToken token) {
         return token.isSystem() || (token.isUser() && token.authority().is(Authority.Role.MINECRAFT_PLAYER));
     }
 
     /// `/players`, `/players/{uuid}`, `/server/players` (IP, bans, whitelist): an operator, or web-api itself.
-    public static boolean canReadPlayers(VerifiedToken token) {
+    public boolean canReadPlayers(VerifiedToken token) {
         return token.isSystem() || isOperator(token);
     }
 
     /// WebSocket `/console`: an operator by token and on the server right now.
-    public static boolean canUseConsole(VerifiedToken token) {
+    public boolean canUseConsole(VerifiedToken token) {
         return isOperator(token);
     }
 
     /// WebSocket `/chat`: a member not banned and, with the whitelist on, in it.
-    public static boolean canUseChat(VerifiedToken token) {
+    public boolean canUseChat(VerifiedToken token) {
         if (!token.isUser() || !token.authority().is(Authority.Role.MINECRAFT_PLAYER)) {
             return false;
         }
         return token.playerUuid()
-                .map(Bukkit::getOfflinePlayer)
+                .map(playerDao::getPlayerInfo)
                 .map(player -> !player.isBanned() && (!Bukkit.hasWhitelist() || player.isWhitelisted()))
                 .orElse(false);
     }

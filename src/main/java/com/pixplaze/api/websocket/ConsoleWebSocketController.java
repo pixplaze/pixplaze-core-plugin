@@ -1,6 +1,6 @@
 package com.pixplaze.api.websocket;
 
-import com.pixplaze.auth.PluginAccess;
+import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
 import com.pixplaze.message.ConsoleBuffer;
@@ -11,13 +11,20 @@ import io.javalin.websocket.WsMessageContext;
 /// Только оператор: роль {@code RMOP} в токене и {@code isOp()} игрока на сервере.
 public class ConsoleWebSocketController extends MessageWebSocketController {
 
-    public ConsoleWebSocketController(PixplazeCorePlugin plugin, ConsoleBuffer consoleBuffer, PluginTokenVerifier verifier) {
+    private final PluginAccessSolver accessSolver;
+
+    public ConsoleWebSocketController(
+            PixplazeCorePlugin plugin,
+            ConsoleBuffer consoleBuffer,
+            PluginTokenVerifier verifier,
+            PluginAccessSolver accessSolver) {
         super(plugin,"/console", consoleBuffer, verifier);
+        this.accessSolver = accessSolver;
     }
 
     @Override
     protected boolean isAllowed(VerifiedToken token) {
-        return PluginAccess.canUseConsole(token);
+        return accessSolver.canUseConsole(token);
     }
 
     /// Сообщение — команда консоли; ведущий «/» необязателен ({@code dispatchCommand} ждёт команду без него).

@@ -3,6 +3,8 @@ package com.pixplaze.api.websocket;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.inject.Inject;
+import com.google.inject.assistedinject.Assisted;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.auth.InvalidTokenException;
 import com.pixplaze.auth.PluginTokenVerifier;
@@ -55,6 +57,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     /// Тот же маппер, что у Javalin; JSON собирается один раз на рассылку, а не на каждого клиента.
     private static final JsonMapper JSON = new JavalinGsonWrapper();
 
+    // TODO: отвязать от plugin
     protected final PixplazeCorePlugin plugin;
     private final String path;
     private final MessageBuffer buffer;
@@ -67,7 +70,12 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     private final PluginTokenVerifier verifier;
     private final ScheduledExecutorService scheduler;
 
-    protected MessageWebSocketController(PixplazeCorePlugin plugin, String path, MessageBuffer buffer, PluginTokenVerifier verifier) {
+    @Inject
+    protected MessageWebSocketController(
+            PixplazeCorePlugin plugin,
+            @Assisted String path,
+            MessageBuffer buffer,
+            PluginTokenVerifier verifier) {
         this.plugin = plugin;
         this.path = path;
         this.buffer = buffer;

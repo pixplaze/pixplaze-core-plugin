@@ -1,9 +1,12 @@
 package com.pixplaze.plugin;
 
+import com.google.inject.Guice;
+import com.google.inject.Injector;
 import com.pixplaze.api.host.resolver.ServerHostResolver;
 import com.pixplaze.api.state.ServerStateSnapshot;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
+import com.pixplaze.di.PluginDependencyInjector;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.message.ChatBuffer;
@@ -19,7 +22,6 @@ import java.util.Optional;
 
 public final class PixplazeCorePlugin extends JavaPlugin {
 
-    private static PixplazeCorePlugin instance;
     private static PixplazeConfig pixplazeConfig;
     private ConsoleBuffer consoleBuffer;
     private ChatBuffer chatBuffer;
@@ -29,46 +31,19 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private PixplazeConnection pixplazeConnection;
     private PluginTokenVerifier tokenVerifier;
 
-    /// Экземпляр, созданный сервером: заполняется в {@link #onEnable()} и обнуляется
-    /// в {@link #onDisable()}. Создавать {@link JavaPlugin} вручную нельзя — его конструктор
-    /// требует загрузки через PluginClassLoader сервера, поэтому при обращении к выключенному
-    /// плагину честнее упасть, чем молча подсунуть неработоспособный объект.
-
-    public static PixplazeCorePlugin getInstance() {
-        // 1. Пытаемся взять стандартное статическое поле
-        if (instance != null) {
-            return instance;
-        }
-
-        // 2. Если оно null (баг ClassLoader), ищем плагин через менеджер сервисов Bukkit
-        var provider = Bukkit.getServicesManager().getRegistration(PixplazeCorePlugin.class);
-        if (provider != null) {
-            instance = provider.getProvider();
-            return instance;
-        }
-
-        // 3. Крайний случай: ищем плагин напрямую по его текстовому имени в системе
-        var plugin = Bukkit.getPluginManager().getPlugin("pixplaze-core"); // Укажите точное имя из plugin.yml
-        if (plugin instanceof PixplazeCorePlugin) {
-            instance = (PixplazeCorePlugin) plugin;
-            return instance;
-        }
-
-        throw new IllegalStateException("PixplazeCorePlugin is not loaded or disabled!");
-    }
-
     public PixplazeConfig getPixplazeConfig() {
         return pixplazeConfig;
     }
 
     public PixplazeCorePlugin() {
         super();
-        instance = this;
     }
 
     @Override
     public void onEnable() {
-        instance = this;
+        Injector injector = Guice.createInjector(new PluginDependencyInjector(this));
+        exchangeServer = injector.getInstance(ExchangeServer.class);
+
         pixplazeConfig = PixplazeConfig.load(this);
         saveDefaultConfig();
         initMessageBuffers();
@@ -77,7 +52,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         initServerStateSnapshot();
         // До HTTP-сервера: его маршруты проверяют токены по ключам и id сервера из подключения
         initPixplazeConnection();
-        initHttpServer();
+        exchangeServer.start();
         initServerHostResolver();
         // После резолвера хоста: регистрации нужен публичный адрес сервера
         Optional.ofNullable(pixplazeConnection).ifPresent(this::startPixplazeConnection);
@@ -107,7 +82,6 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         Optional.ofNullable(serverStateSnapshot)
                 .ifPresent(ServerStateSnapshot::stop);
 
-        instance = null;
         exchangeServer = null;
     }
 
@@ -140,14 +114,6 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         return new PlayerAuthorizationListener(players);
     }
 
-    public ConsoleBuffer getConsoleBuffer() {
-        return consoleBuffer;
-    }
-
-    public ChatBuffer getChatBuffer() {
-        return chatBuffer;
-    }
-
     /// Резолвер публичного хоста сервера.
     /// в {@link #onEnable()} по условиям окружения (конфиг/прокси/подключения).
     public ServerHostResolver getServerHostResolver() {
@@ -157,8 +123,8 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     /// Подключение к Pixplaze (регистрация сервера, токены, heartbeat) и проверка входящих токенов.
     /// Без {@code pixplaze.gateway} в конфиге подключения нет, и все токены отклоняются.
     private void initPixplazeConnection() {
-        pixplazeConnection = PixplazeConnection.create(this).orElse(null);
-        tokenVerifier = new PluginTokenVerifier(Optional.ofNullable(pixplazeConnection), getLogger());
+
+
         Optional.ofNullable(pixplazeConnection).ifPresent(connection -> connection.onConnected(tokenVerifier::reloadKeys));
     }
 
@@ -184,89 +150,5 @@ public final class PixplazeCorePlugin extends JavaPlugin {
 
         chatBuffer = new ChatBuffer(this);
         chatBuffer.attach();
-    }
-
-    private void initHttpServer() {
-        final var httpConfig = getPixplazeConfig().http();
-        final var ip = httpConfig.ip();
-        final var port = httpConfig.port();
-
-        this.exchangeServer = new JavalinExchangeServer(
-                this,
-                ip,
-                port,
-                tokenVerifier
-        );
-
-        this.exchangeServer.start();
-    }
-
-    /// HTTP-сервер API плагина на {@code http.port}; {@code http.ip} — интерфейс ({@code auto} или пусто — все).
-    private void initHttpServerRuntime() {
-        final var httpConfig = getPixplazeConfig().http();
-        final var ip = httpConfig.ip();
-        final var port = httpConfig.port();
-
-        ExchangeServer<?> existingServer = (ExchangeServer<?>) System.getProperties().get("pixplaze.exchange.server");
-
-        if (existingServer != null) { // уже загружен
-            this.getLogger().info("Pixplaze API connecting to existed HTTP server..");
-            this.exchangeServer = (JavalinExchangeServer) existingServer;
-        } else { // загружается первый раз
-            this.getLogger().info("Pixplaze API creating a new HTTP server!");
-            this.exchangeServer = new JavalinExchangeServer(
-                    this,
-                    ip,
-                    port,
-                    tokenVerifier
-            );
-
-            this.exchangeServer.start();
-
-            System.getProperties().put("pixplaze.exchange.server", this.exchangeServer);
-
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                if (this.exchangeServer != null) {
-                    this.exchangeServer.stop();
-                }
-            }));
-        }
-    }
-
-    private void initHttpServerBukkitService() {
-        final var httpConfig = getPixplazeConfig().http();
-        final var ip = httpConfig.ip();
-        final var port = httpConfig.port();
-
-        final var serviceManager = Bukkit.getServicesManager();
-        final var serviceRegistration = serviceManager.getRegistration(ExchangeServer.class);
-
-        if (serviceRegistration != null) { // уже загружен
-            this.getLogger().info("Pixplaze API connecting to existed HTTP server..");
-            this.exchangeServer = serviceRegistration.getProvider();
-        } else { // загружается первый раз
-            this.getLogger().info("Pixplaze API creating a new HTTP server!");
-            this.exchangeServer = new JavalinExchangeServer(
-                    this,
-                    ip,
-                    port,
-                    tokenVerifier
-            );
-
-            this.exchangeServer.start();
-
-            serviceManager.register(
-                    ExchangeServer.class,
-                    this.exchangeServer,
-                    this,
-                    org.bukkit.plugin.ServicePriority.Highest
-            );
-
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                if (this.exchangeServer != null) {
-                    this.exchangeServer.stop();
-                }
-            }));
-        }
     }
 }

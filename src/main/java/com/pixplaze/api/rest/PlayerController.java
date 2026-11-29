@@ -1,5 +1,6 @@
 package com.pixplaze.api.rest;
 
+import com.google.inject.Inject;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.exchange.ExchangeController;
 import com.pixplaze.exchange.JavalinExchangeServer;
@@ -14,8 +15,9 @@ import java.util.UUID;
 public class PlayerController implements ExchangeController<JavalinExchangeServer> {
     private final MinecraftPlayerDao minecraftPlayerDao;
 
-    public PlayerController(PixplazeCorePlugin plugin) {
-        this.minecraftPlayerDao = new MinecraftPlayerDao(plugin);
+    @Inject
+    public PlayerController(MinecraftPlayerDao minecraftPlayerDao) {
+        this.minecraftPlayerDao  = minecraftPlayerDao;
     }
 
     public void getPlayer(Context context) {

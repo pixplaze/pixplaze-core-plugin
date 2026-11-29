@@ -1,5 +1,7 @@
 package com.pixplaze.api.dao.plugin;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.data.plugin.MinecraftPluginInfo;
 import com.pixplaze.plugin.PixplazeCorePlugin;
@@ -17,10 +19,12 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Collectors;
 
+@Singleton
 public class MinecraftPluginDao {
     private final Server server = Bukkit.getServer();
     private final PixplazeCorePlugin plugin;
 
+    @Inject
     public MinecraftPluginDao(PixplazeCorePlugin plugin) {
         this.plugin = plugin;
     }
