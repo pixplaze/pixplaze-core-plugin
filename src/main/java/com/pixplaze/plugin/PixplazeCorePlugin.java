@@ -2,15 +2,16 @@ package com.pixplaze.plugin;
 
 import com.google.inject.Guice;
 import com.google.inject.Injector;
+import com.google.inject.Key;
+import com.google.inject.TypeLiteral;
 import com.pixplaze.api.host.resolver.ServerHostResolver;
 import com.pixplaze.api.state.ServerStateSnapshot;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.di.PluginDependencyInjector;
 import com.pixplaze.exchange.ExchangeServer;
-import com.pixplaze.exchange.JavalinExchangeServer;
-import com.pixplaze.message.ChatBuffer;
-import com.pixplaze.message.ConsoleBuffer;
+import com.pixplaze.message.BukkitChatRelay;
+import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.webapi.*;
 import io.javalin.Javalin;
 import org.bukkit.Bukkit;
@@ -23,8 +24,8 @@ import java.util.Optional;
 public final class PixplazeCorePlugin extends JavaPlugin {
 
     private static PixplazeConfig pixplazeConfig;
-    private ConsoleBuffer consoleBuffer;
-    private ChatBuffer chatBuffer;
+    private ConsoleRelay consoleRelay;
+    private BukkitChatRelay chatRelay;
     private ExchangeServer<Javalin> exchangeServer;
     private ServerHostResolver serverHostResolver;
     private ServerStateSnapshot serverStateSnapshot;
@@ -41,12 +42,22 @@ public final class PixplazeCorePlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        try {
+            Thread.sleep(4000);
+        } catch (InterruptedException e) {
+            throw new RuntimeException(e);
+        }
         Injector injector = Guice.createInjector(new PluginDependencyInjector(this));
-        exchangeServer = injector.getInstance(ExchangeServer.class);
+        exchangeServer = injector.getInstance(
+                Key.get(new TypeLiteral<ExchangeServer<Javalin>>() {})
+        );
+        consoleRelay = injector.getInstance(ConsoleRelay.class);
+        chatRelay = injector.getInstance(BukkitChatRelay.class);
+        pixplazeConnection = injector.getInstance(PixplazeConnection.class);
+        tokenVerifier = injector.getInstance(PluginTokenVerifier.class);
 
         pixplazeConfig = PixplazeConfig.load(this);
         saveDefaultConfig();
-        initMessageBuffers();
         // До HTTP-сервера: контроллеры и DAO создаются при монтировании маршрутов
         // и рассчитывают, что снимок уже есть.
         initServerStateSnapshot();
@@ -73,11 +84,11 @@ public final class PixplazeCorePlugin extends JavaPlugin {
 
         // Контроллеры отцепляют буферы в stop(), но HTTP-сервера может и не быть (упал старт):
         // тогда лог-фильтр и чат-листенер остались бы на выгруженном класслоадере. detach() идемпотентен.
-        Optional.ofNullable(consoleBuffer)
-                .ifPresent(ConsoleBuffer::detach);
+        Optional.ofNullable(consoleRelay)
+                .ifPresent(ConsoleRelay::detach);
 
-        Optional.ofNullable(chatBuffer)
-                .ifPresent(ChatBuffer::detach);
+        Optional.ofNullable(chatRelay)
+                .ifPresent(BukkitChatRelay::detach);
 
         Optional.ofNullable(serverStateSnapshot)
                 .ifPresent(ServerStateSnapshot::stop);
@@ -141,14 +152,5 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private void initServerStateSnapshot() {
         serverStateSnapshot = new ServerStateSnapshot(this);
         serverStateSnapshot.start();
-    }
-
-    /// Лог сервера и видимый всем чат — источники websocket-потоков {@code /console} и {@code /chat}.
-    private void initMessageBuffers() {
-        consoleBuffer = new ConsoleBuffer();
-        consoleBuffer.attach();
-
-        chatBuffer = new ChatBuffer(this);
-        chatBuffer.attach();
     }
 }

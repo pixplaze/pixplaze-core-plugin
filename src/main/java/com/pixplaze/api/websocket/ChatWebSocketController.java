@@ -7,7 +7,7 @@ import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
-import com.pixplaze.message.ChatBuffer;
+import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.websocket.WsMessageContext;
 import org.bukkit.Bukkit;
@@ -30,7 +30,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
     private final PluginAccessSolver accessSolver;
     private final MinecraftServerDao serverDao;
     private final MinecraftPlayerDao playerDao;
-    private final ChatBuffer chatBuffer;
+    private final BukkitChatRelay chatBuffer;
 
     @Inject
     public ChatWebSocketController(
@@ -38,7 +38,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
             PluginAccessSolver accessSolver,
             MinecraftServerDao serverDao,
             MinecraftPlayerDao playerDao,
-            ChatBuffer chatBuffer,
+            BukkitChatRelay chatBuffer,
             PluginTokenVerifier verifier) {
         super(plugin, "/chat", chatBuffer, verifier);
         this.accessSolver = accessSolver;
@@ -75,7 +75,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
     }
 
     /// Сообщение веб-клиента всем игрокам и в лог от имени игрока из токена. Не через
-    /// {@code Bukkit.broadcastMessage}: его поймал бы {@link ChatBuffer} как {@code BROADCAST},
+    /// {@code Bukkit.broadcastMessage}: его поймал бы {@link BukkitChatRelay} как {@code BROADCAST},
     /// а это сообщение — {@code WEB}. Вызывать только в главном потоке.
     private void sendWebMessage(VerifiedToken token, String text) {
         final var author = token.playerName() != null ? token.playerName() : token.subject();

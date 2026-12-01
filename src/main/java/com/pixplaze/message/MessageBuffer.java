@@ -1,55 +1,64 @@
 package com.pixplaze.message;
 
-import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
-
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Consumer;
 
-/// Поток сообщений сервера с историей: источник (лог, события Bukkit) кладёт сообщения через
-/// {@link #add}, подписчики (websocket-контроллеры) получают каждое новое, а подключившийся позже
-/// забирает историю через {@link #getHistory()}.
-///
-/// Источник подключается в {@link #attach()} и обязательно отключается в {@link #detach()}
-/// из {@code onDisable()}: он принадлежит серверу и живёт дольше плагина.
-public abstract class MessageBuffer {
+public final class MessageBuffer<T> {
 
-    private final MessageHistory<MinecraftMessageInfo> history;
+    private final ArrayDeque<T> messages;
+    private final int capacity;
 
-    /// Сообщения приходят из потоков источника (log4j, асинхронный чат), а подписываются
-    /// websocket-контроллеры, поэтому список должен переживать конкурентную модификацию.
-    private final List<Consumer<MinecraftMessageInfo>> handlers = new CopyOnWriteArrayList<>();
+    public MessageBuffer(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("Message history capacity must be positive, got %d".formatted(capacity));
+        }
 
-    protected MessageBuffer(int capacity) {
-        this.history = new MessageHistory<>(capacity);
+        this.capacity = capacity;
+        this.messages = new ArrayDeque<>(capacity);
     }
 
-    /// Подключает буфер к источнику сообщений. Повторный вызов ничего не делает.
-    public abstract void attach();
+    public synchronized void add(T line) {
+        if (messages.size() >= capacity) {
+            messages.pollFirst();
+        }
 
-    /// Отключает буфер от источника и отпускает подписчиков. Наследник, переопределяя,
-    /// сначала отключает свой источник, затем зовёт {@code super.detach()}.
-    public void detach() {
-        handlers.clear();
+        messages.addLast(line);
     }
 
-    /// Новое сообщение: в историю и всем подписчикам.
-    public void add(MinecraftMessageInfo message) {
-        history.add(message);
-        handlers.forEach(handler -> handler.accept(message));
+    /**
+     * @return full history of messages.
+     */
+    public synchronized List<T> snapshot() {
+        return new ArrayList<>(messages);
     }
 
-    public void addHandler(Consumer<MinecraftMessageInfo> handler) {
-        handlers.add(handler);
+    /**
+     * @return the last {@code count} messages in the history.
+     */
+    public synchronized List<T> snapshot(int count) {
+        final var all = new ArrayList<>(messages);
+
+        if (count < 0) {
+            count = all.size() + count;
+        }
+
+        if (count >= all.size()) {
+            return all;
+        }
+
+        if (count <= 0) {
+            return new ArrayList<>();
+        }
+
+        return new ArrayList<>(all.subList(all.size() - count, all.size()));
     }
 
-    /// Вся история, от самого старого сообщения к самому новому.
-    public List<MinecraftMessageInfo> getHistory() {
-        return history.snapshot();
+    public synchronized int size() {
+        return messages.size();
     }
 
-    /// Хвост истории, см. {@link MessageHistory#snapshot(int)}.
-    public List<MinecraftMessageInfo> getHistory(int size) {
-        return history.snapshot(size);
+    public int capacity() {
+        return capacity;
     }
 }

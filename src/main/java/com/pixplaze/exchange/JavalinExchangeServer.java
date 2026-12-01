@@ -1,7 +1,5 @@
 package com.pixplaze.exchange;
 
-import com.google.inject.Inject;
-import com.google.inject.assistedinject.Assisted;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.rest.PlayerController;
@@ -10,8 +8,8 @@ import com.pixplaze.api.websocket.ChatWebSocketController;
 import com.pixplaze.api.websocket.ConsoleWebSocketController;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
-import com.pixplaze.message.ChatBuffer;
-import com.pixplaze.message.ConsoleBuffer;
+import com.pixplaze.message.BukkitChatRelay;
+import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
@@ -28,8 +26,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     private static final Duration WS_WRITE_TIMEOUT = Duration.ofSeconds(30);
 
     private final PixplazeCorePlugin plugin;
-    private final ConsoleBuffer consoleBuffer;
-    private final ChatBuffer chatBuffer;
+    private final ConsoleRelay consoleBuffer;
+    private final BukkitChatRelay chatBuffer;
     private final MinecraftServerDao serverDao;
     private final MinecraftPlayerDao playerDao;
 
@@ -44,8 +42,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     /// @param verifier проверка входящих токенов: все REST-маршруты и WebSocket требуют токен
     public JavalinExchangeServer(
             PixplazeCorePlugin plugin,
-            ConsoleBuffer consoleBuffer,
-            ChatBuffer chatBuffer,
+            ConsoleRelay consoleBuffer,
+            BukkitChatRelay chatBuffer,
             PluginTokenVerifier verifier,
             PluginAccessSolver accessSolver,
             AccessFilter accessFilter,
@@ -69,7 +67,7 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
         return Javalin.create(config -> {
             config.startup.showJavalinBanner = false;
 //            config.startup.startupWatcherEnabled = false;
-            config.startup.showOldJavalinVersionWarning= false;
+            config.startup.showOldJavalinVersionWarning = false;
             config.jetty.modifyServer(server -> {
                 server.setStopTimeout(100L);
             });

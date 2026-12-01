@@ -41,7 +41,7 @@
 
                 <configuration>
                     <!-- Сразу кладем готовый JAR с библиотеками в папку плагинов сервера -->
-                    <outputDirectory>${env.PIXPLAZE_PLUGIN_DIR}</outputDirectory>
+                    <outputFile>${env.PIXPLAZE_PLUGIN_DIR}/${project.build.finalName}.jar</outputFile>
                     <minimizeJar>true</minimizeJar>
                     <filters>
                         <!-- jjwt находит реализацию по имени класса: minimizeJar её не видит и вырезал бы -->

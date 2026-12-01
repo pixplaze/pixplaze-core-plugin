@@ -13,7 +13,7 @@ import com.pixplaze.auth.VerifierNotReadyException;
 import com.pixplaze.exchange.ExchangeController;
 import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.exchange.JavalinGsonWrapper;
-import com.pixplaze.message.MessageBuffer;
+import com.pixplaze.message.MessageRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.apibuilder.ApiBuilder;
 import io.javalin.json.JsonMapper;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 
-/// Websocket-поток сообщений {@link MessageBuffer}: при подключении клиент получает историю первым
+/// Websocket-поток сообщений {@link MessageRelay}: при подключении клиент получает историю первым
 /// кадром (JSON-массив {@link MinecraftMessageInfo}), дальше — каждое новое сообщение отдельным
 /// кадром (JSON-объект). Входящие сообщения клиента разбирает наследник в {@link #handleMessage}.
 ///
@@ -60,7 +60,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     // TODO: отвязать от plugin
     protected final PixplazeCorePlugin plugin;
     private final String path;
-    private final MessageBuffer buffer;
+    private final MessageRelay buffer;
     /// Открытые подключения: добавляют и удаляют потоки Jetty, рассылают потоки источника буфера.
     /// {@link WsContext} равны по сессии, поэтому контексты подключения, сообщения и закрытия
     /// одного клиента — один элемент. Значение — последний проверенный токен клиента: кто пишет.
@@ -74,7 +74,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     protected MessageWebSocketController(
             PixplazeCorePlugin plugin,
             @Assisted String path,
-            MessageBuffer buffer,
+            MessageRelay buffer,
             PluginTokenVerifier verifier) {
         this.plugin = plugin;
         this.path = path;
