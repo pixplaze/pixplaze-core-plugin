@@ -47,6 +47,8 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
         }
+        pixplazeConfig = PixplazeConfig.load(this);
+        saveDefaultConfig();
         Injector injector = Guice.createInjector(new PluginDependencyInjector(this));
         exchangeServer = injector.getInstance(
                 Key.get(new TypeLiteral<ExchangeServer<Javalin>>() {})
@@ -56,8 +58,6 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         pixplazeConnection = injector.getInstance(PixplazeConnection.class);
         tokenVerifier = injector.getInstance(PluginTokenVerifier.class);
 
-        pixplazeConfig = PixplazeConfig.load(this);
-        saveDefaultConfig();
         // До HTTP-сервера: контроллеры и DAO создаются при монтировании маршрутов
         // и рассчитывают, что снимок уже есть.
         initServerStateSnapshot();

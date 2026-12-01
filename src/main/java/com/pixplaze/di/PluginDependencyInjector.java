@@ -8,6 +8,7 @@ import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.dao.MinecraftPluginDao;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
+import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.exchange.AccessFilter;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.exchange.JavalinExchangeServer;
@@ -54,10 +55,12 @@ public class PluginDependencyInjector extends AbstractModule {
             MinecraftPlayerDao playerDao,
             MinecraftServerDao serverDao) {
 
-        String host = plugin.getConfig().getString("http.ip", "0.0.0.0");
-        int port = plugin.getConfig().getInt("http.port", 8080);
+        var http = PixplazeConfig.Http.load(plugin);
 
-        return new JavalinExchangeServer(plugin, consoleBuffer, chatBuffer, verifier, accessSolver, accessFilter, serverDao, playerDao, host, port);
+        return new JavalinExchangeServer(
+                plugin, consoleBuffer, chatBuffer, verifier, accessSolver, accessFilter,
+                serverDao, playerDao, http.ip(), http.port()
+        );
     }
 
     @Provides
