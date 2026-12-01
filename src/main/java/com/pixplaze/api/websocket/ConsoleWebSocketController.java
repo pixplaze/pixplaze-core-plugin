@@ -1,5 +1,6 @@
 package com.pixplaze.api.websocket;
 
+import com.google.inject.Inject;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
@@ -13,6 +14,7 @@ public class ConsoleWebSocketController extends MessageWebSocketController {
 
     private final PluginAccessSolver accessSolver;
 
+    @Inject
     public ConsoleWebSocketController(
             PixplazeCorePlugin plugin,
             ConsoleRelay consoleBuffer,

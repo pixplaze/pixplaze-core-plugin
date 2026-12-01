@@ -1,15 +1,9 @@
 package com.pixplaze.exchange;
 
-import com.pixplaze.api.dao.MinecraftPlayerDao;
-import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.rest.PlayerController;
 import com.pixplaze.api.rest.ServerController;
 import com.pixplaze.api.websocket.ChatWebSocketController;
 import com.pixplaze.api.websocket.ConsoleWebSocketController;
-import com.pixplaze.auth.PluginAccessSolver;
-import com.pixplaze.auth.PluginTokenVerifier;
-import com.pixplaze.message.BukkitChatRelay;
-import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
@@ -26,10 +20,6 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     private static final Duration WS_WRITE_TIMEOUT = Duration.ofSeconds(30);
 
     private final PixplazeCorePlugin plugin;
-    private final ConsoleRelay consoleBuffer;
-    private final BukkitChatRelay chatBuffer;
-    private final MinecraftServerDao serverDao;
-    private final MinecraftPlayerDao playerDao;
 
     private final Javalin javalin;
     private final String host;
@@ -38,32 +28,25 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     private final ChatWebSocketController chat;
     private boolean isStarted = false;
 
-    /// @param host     интерфейс, на котором слушать; {@code null} — все
-    /// @param verifier проверка входящих токенов: все REST-маршруты и WebSocket требуют токен
+    /// @param host интерфейс, на котором слушать; {@code null} — все интерфейсы
     public JavalinExchangeServer(
             PixplazeCorePlugin plugin,
-            ConsoleRelay consoleBuffer,
-            BukkitChatRelay chatBuffer,
-            PluginTokenVerifier verifier,
-            PluginAccessSolver accessSolver,
             AccessFilter accessFilter,
-            MinecraftServerDao serverDao,
-            MinecraftPlayerDao playerDao,
+            PlayerController players,
+            ServerController server,
+            ConsoleWebSocketController console,
+            ChatWebSocketController chat,
             String host,
             int port) {
         this.plugin = plugin;
-        this.consoleBuffer = consoleBuffer;
-        this.chatBuffer = chatBuffer;
         this.host = host;
         this.port = port;
-        this.console = new ConsoleWebSocketController(plugin, consoleBuffer, verifier, accessSolver);
-        this.chat = new ChatWebSocketController(plugin, accessSolver, serverDao, playerDao, chatBuffer, verifier);
-        this.serverDao = serverDao;
-        this.playerDao = playerDao;
-        this.javalin = initializeJavalin(accessFilter);
+        this.console = console;
+        this.chat = chat;
+        this.javalin = initializeJavalin(accessFilter, players, server);
     }
 
-    private Javalin initializeJavalin(AccessFilter accessFilter) {
+    private Javalin initializeJavalin(AccessFilter accessFilter, PlayerController players, ServerController serverController) {
         return Javalin.create(config -> {
             config.startup.showJavalinBanner = false;
 //            config.startup.startupWatcherEnabled = false;
@@ -80,8 +63,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
                 ApiBuilder.before(accessFilter::handle);
 
                 // Регистрация контроллеров через ссылки на методы
-                new PlayerController(playerDao).register();
-                new ServerController(plugin, serverDao, playerDao).register();
+                players.register();
+                serverController.register();
                 console.register();
                 chat.register();
             });

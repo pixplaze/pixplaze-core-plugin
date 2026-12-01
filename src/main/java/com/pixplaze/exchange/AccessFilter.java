@@ -1,6 +1,8 @@
 package com.pixplaze.exchange;
 
 import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.google.inject.name.Named;
 import com.pixplaze.auth.InvalidTokenException;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
@@ -11,7 +13,6 @@ import io.javalin.http.ForbiddenResponse;
 import io.javalin.http.HandlerType;
 import io.javalin.http.ServiceUnavailableResponse;
 import io.javalin.http.UnauthorizedResponse;
-import jakarta.inject.Singleton;
 
 import java.util.Set;
 import java.util.function.Predicate;
@@ -37,7 +38,7 @@ public final class AccessFilter {
     public AccessFilter(
             PluginAccessSolver accessSolver,
             PluginTokenVerifier verifier,
-            Logger logger) {
+            @Named("pluginLogger") Logger logger) {
         this.accessSolver = accessSolver;
         this.verifier = verifier;
         this.logger = logger;

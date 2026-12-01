@@ -3,8 +3,6 @@ package com.pixplaze.api.websocket;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
-import com.google.inject.Inject;
-import com.google.inject.assistedinject.Assisted;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.auth.InvalidTokenException;
 import com.pixplaze.auth.PluginTokenVerifier;
@@ -70,10 +68,9 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     private final PluginTokenVerifier verifier;
     private final ScheduledExecutorService scheduler;
 
-    @Inject
     protected MessageWebSocketController(
             PixplazeCorePlugin plugin,
-            @Assisted String path,
+            String path,
             MessageRelay buffer,
             PluginTokenVerifier verifier) {
         this.plugin = plugin;
@@ -97,7 +94,6 @@ public abstract class MessageWebSocketController implements ExchangeController<J
 
     /// Остановить таймеры: вызывается при остановке HTTP-сервера.
     public void stop() {
-        buffer.detach();
         scheduler.shutdownNow();
         contexts.keySet().forEach(this::closeOnReloading);
         contexts.clear();

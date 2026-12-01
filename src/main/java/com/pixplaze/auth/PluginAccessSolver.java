@@ -2,9 +2,8 @@ package com.pixplaze.auth;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.ext.data.auth.Authority;
-import org.bukkit.Bukkit;
+import org.bukkit.Server;
 
 /**
  * Which token may do what in the plugin: the role from the token and the live state of the server
@@ -14,11 +13,11 @@ import org.bukkit.Bukkit;
 @Singleton
 public final class PluginAccessSolver {
 
-    private final MinecraftPlayerDao playerDao;
+    private final Server server;
 
     @Inject
-    public PluginAccessSolver(MinecraftPlayerDao minecraftPlayerDao) {
-        playerDao = minecraftPlayerDao;
+    public PluginAccessSolver(Server server) {
+        this.server = server;
     }
 
     /// `/server`, `/server/state`, `/server/plugins/*`: a server member, or web-api itself.
@@ -42,14 +41,14 @@ public final class PluginAccessSolver {
             return false;
         }
         return token.playerUuid()
-                .map(playerDao::getPlayerInfo)
-                .map(player -> !player.isBanned() && (!Bukkit.hasWhitelist() || player.isWhitelisted()))
+                .map(server::getOfflinePlayer)
+                .map(player -> !player.isBanned() && (!server.hasWhitelist() || player.isWhitelisted()))
                 .orElse(false);
     }
 
-    private static boolean isOperator(VerifiedToken token) {
+    private boolean isOperator(VerifiedToken token) {
         return token.isUser()
                 && token.authority().is(Authority.Role.MINECRAFT_OPERATOR)
-                && token.playerUuid().map(uuid -> Bukkit.getOfflinePlayer(uuid).isOp()).orElse(false);
+                && token.playerUuid().map(uuid -> server.getOfflinePlayer(uuid).isOp()).orElse(false);
     }
 }

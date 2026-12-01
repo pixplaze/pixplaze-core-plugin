@@ -161,11 +161,6 @@
             <version>7.0.0</version>
             <scope>compile</scope>
         </dependency>
-        <dependency>
-            <groupId>com.google.inject.extensions</groupId>
-            <artifactId>guice-assistedinject</artifactId>
-            <version>7.0.0</version>
-        </dependency>
 
     </dependencies>
 </project>

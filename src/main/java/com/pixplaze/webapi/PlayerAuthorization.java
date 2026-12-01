@@ -7,7 +7,6 @@ import com.pixplaze.api.ext.data.oauth.OAuthError;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.util.AddressResolver;
-import com.pixplaze.util.ServerUtils;
 import net.md_5.bungee.api.ChatColor;
 import org.bukkit.entity.Player;
 
@@ -47,7 +46,7 @@ public final class PlayerAuthorization {
     private static final long REFRESH_MARGIN_SECONDS = 60;
 
     private final PixplazeCorePlugin plugin;
-    private final PixplazeConfig config;
+    private final PixplazeConfig.Authorization authorization;
     private final Logger logger;
     private final HttpPixplazeWebApi api;
     private final ExecutorService executor;
@@ -65,14 +64,19 @@ public final class PlayerAuthorization {
         }
     };
 
-    PlayerAuthorization(PixplazeCorePlugin plugin, HttpPixplazeWebApi api, ExecutorService executor, Supplier<Optional<Long>> serverId) {
+    PlayerAuthorization(
+            PixplazeCorePlugin plugin,
+            HttpPixplazeWebApi api,
+            ExecutorService executor,
+            Supplier<Optional<Long>> serverId,
+            PixplazeConfig.Authorization authorization) {
         this.plugin = plugin;
         this.logger = plugin.getLogger();
         this.api = api;
         this.executor = executor;
         this.serverId = serverId;
         this.store = new PlayerRecordStore(plugin.getDataFolder().toPath().resolve("players"));
-        this.config = plugin.getPixplazeConfig();
+        this.authorization = authorization;
     }
 
     /// Receiver of device flow outcomes (the authorization gate freezes and releases players by them).
@@ -176,7 +180,7 @@ public final class PlayerAuthorization {
         final var playerName = player.getName();
         final var playerIp = AddressResolver.ipOf(player);
         final var isUntrustedIp = AddressResolver.isUntrusted(plugin, player);
-        final var shouldCheckIp = config.authorization().enabled() && !ServerUtils.isLicensed(plugin.getServer());
+        final var shouldCheckIp = authorization.enabled() && !authorization.licensed();
 
         var session = loadOrCreate(playerUuid, playerName);
 

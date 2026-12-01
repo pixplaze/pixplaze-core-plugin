@@ -1,5 +1,6 @@
 package com.pixplaze.api.rest;
 
+import com.google.inject.Inject;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.exchange.ExchangeController;
@@ -21,6 +22,7 @@ public class ServerController implements ExchangeController<JavalinExchangeServe
     private final MinecraftServerDao minecraftServerDao;
     private final MinecraftPlayerDao minecraftPlayerDao;
 
+    @Inject
     public ServerController(
             PixplazeCorePlugin plugin,
             MinecraftServerDao serverDao,
