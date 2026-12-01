@@ -2,7 +2,6 @@ package com.pixplaze.api.dao;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.pixplaze.api.dao.plugin.MinecraftPluginDao;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.MinecraftServerApi;
 import com.pixplaze.api.ext.data.player.MinecraftPlayerInfo;

@@ -3,17 +3,16 @@ package com.pixplaze.di;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
-import com.google.inject.assistedinject.FactoryModuleBuilder;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.dao.MinecraftServerDao;
-import com.pixplaze.api.dao.plugin.MinecraftPluginDao;
+import com.pixplaze.api.dao.MinecraftPluginDao;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.exchange.AccessFilter;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.exchange.JavalinExchangeServer;
-import com.pixplaze.message.ChatBuffer;
-import com.pixplaze.message.ConsoleBuffer;
+import com.pixplaze.message.BukkitChatRelay;
+import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.webapi.PixplazeConnection;
 import io.javalin.Javalin;
@@ -39,16 +38,16 @@ public class PluginDependencyInjector extends AbstractModule {
         bind(PixplazeCorePlugin.class).toInstance(plugin);
         bind(JavaPlugin.class).toInstance(plugin);
         bind(MinecraftPluginDao.class).toInstance(new MinecraftPluginDao(plugin));
-        bind(Logger.class).toInstance(logger);
-        bind(ConsoleBuffer.class).toInstance(new ConsoleBuffer());
-        bind(ChatBuffer.class).toInstance(new ChatBuffer(plugin));
+        // bind(Logger.class).toInstance(logger);
+        bind(ConsoleRelay.class).toInstance(new ConsoleRelay(256));
+        bind(BukkitChatRelay.class).toInstance(new BukkitChatRelay(256, plugin));
     }
 
     @Provides
     @Singleton
     public ExchangeServer<Javalin> provideJavalinExchangeServer(
-            ConsoleBuffer consoleBuffer,
-            ChatBuffer chatBuffer,
+            ConsoleRelay consoleBuffer,
+            BukkitChatRelay chatBuffer,
             PluginTokenVerifier verifier,
             PluginAccessSolver accessSolver,
             AccessFilter accessFilter,

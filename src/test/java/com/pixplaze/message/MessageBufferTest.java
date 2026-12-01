@@ -9,10 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class MessageHistoryTest {
+class MessageBufferTest {
 
-    private static MessageHistory<String> filled(int capacity, int lines) {
-        final var history = new MessageHistory<String>(capacity);
+    private static MessageBuffer<String> filled(int capacity, int lines) {
+        final var history = new MessageBuffer<String>(capacity);
         for (int i = 1; i <= lines; i++) {
             history.add("line " + i);
         }
@@ -23,14 +23,14 @@ class MessageHistoryTest {
     @Test
     @DisplayName("Ёмкость должна быть положительной")
     void rejectsNonPositiveCapacity() {
-        assertThrows(IllegalArgumentException.class, () -> new MessageHistory<String>(0));
-        assertThrows(IllegalArgumentException.class, () -> new MessageHistory<String>(-1));
+        assertThrows(IllegalArgumentException.class, () -> new MessageBuffer<String>(0));
+        assertThrows(IllegalArgumentException.class, () -> new MessageBuffer<String>(-1));
     }
 
     @Test
     @DisplayName("Пустая история отдаёт пустые снимки")
     void emptyHistory() {
-        final var history = new MessageHistory<String>(4);
+        final var history = new MessageBuffer<String>(4);
 
         assertEquals(0, history.size());
         assertEquals(List.of(), history.snapshot());

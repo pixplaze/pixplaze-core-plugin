@@ -1,4 +1,4 @@
-package com.pixplaze.api.dao.plugin;
+package com.pixplaze.api.dao;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
