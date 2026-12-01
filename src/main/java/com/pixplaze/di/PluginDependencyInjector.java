@@ -3,10 +3,14 @@ package com.pixplaze.di;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
-import com.pixplaze.api.dao.MinecraftPlayerDao;
+import com.google.inject.name.Names;
 import com.pixplaze.api.dao.MinecraftServerDao;
-import com.pixplaze.api.dao.MinecraftPluginDao;
-import com.pixplaze.auth.PluginAccessSolver;
+import com.pixplaze.api.host.resolver.ServerHostResolver;
+import com.pixplaze.api.rest.PlayerController;
+import com.pixplaze.api.rest.ServerController;
+import com.pixplaze.api.state.ServerStateSnapshot;
+import com.pixplaze.api.websocket.ChatWebSocketController;
+import com.pixplaze.api.websocket.ConsoleWebSocketController;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.exchange.AccessFilter;
@@ -17,67 +21,85 @@ import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.webapi.PixplazeConnection;
 import io.javalin.Javalin;
-import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.Server;
 
 import java.util.Optional;
 import java.util.logging.Logger;
 
-public class PluginDependencyInjector extends AbstractModule {
+public final class PluginDependencyInjector extends AbstractModule {
     private final PixplazeCorePlugin plugin;
-    private final Logger logger;
-    private final FileConfiguration config;
+    private final PixplazeConfig config;
+    private final ServerStateSnapshot serverStateSnapshot;
+    private final ServerHostResolver serverHostResolver;
 
-    public PluginDependencyInjector(PixplazeCorePlugin plugin) {
+    public PluginDependencyInjector(
+            PixplazeCorePlugin plugin,
+            PixplazeConfig config,
+            ServerStateSnapshot serverStateSnapshot,
+            ServerHostResolver serverHostResolver) {
         this.plugin = plugin;
-        this.logger = plugin.getLogger();
-        this.config = plugin.getConfig();
+        this.config = config;
+        this.serverStateSnapshot = serverStateSnapshot;
+        this.serverHostResolver = serverHostResolver;
     }
 
     @Override
     protected void configure() {
         bind(PixplazeCorePlugin.class).toInstance(plugin);
-        bind(JavaPlugin.class).toInstance(plugin);
-        bind(MinecraftPluginDao.class).toInstance(new MinecraftPluginDao(plugin));
-        // bind(Logger.class).toInstance(logger);
-        bind(ConsoleRelay.class).toInstance(new ConsoleRelay(256));
-        bind(BukkitChatRelay.class).toInstance(new BukkitChatRelay(256, plugin));
+        bind(Server.class).toInstance(plugin.getServer());
+        bind(Logger.class).annotatedWith(Names.named("pluginLogger")).toInstance(plugin.getLogger());
+        bind(PixplazeConfig.Http.class).toInstance(config.http());
+        bind(PixplazeConfig.Api.class).toInstance(config.api());
+        bind(PixplazeConfig.Gateway.class).toInstance(config.gateway());
+        bind(PixplazeConfig.Authorization.class).toInstance(config.authorization());
+        bind(ServerStateSnapshot.class).toInstance(serverStateSnapshot);
+        bind(ServerHostResolver.class).toInstance(serverHostResolver);
+    }
+
+    @Provides
+    @Singleton
+    public ConsoleRelay provideConsoleRelay() {
+        return new ConsoleRelay(256);
+    }
+
+    @Provides
+    @Singleton
+    public BukkitChatRelay provideBukkitChatRelay() {
+        return new BukkitChatRelay(256, plugin);
     }
 
     @Provides
     @Singleton
     public ExchangeServer<Javalin> provideJavalinExchangeServer(
-            ConsoleRelay consoleBuffer,
-            BukkitChatRelay chatBuffer,
-            PluginTokenVerifier verifier,
-            PluginAccessSolver accessSolver,
+            PixplazeConfig.Http http,
             AccessFilter accessFilter,
-            MinecraftPlayerDao playerDao,
-            MinecraftServerDao serverDao) {
-
-        var http = PixplazeConfig.Http.load(plugin);
-
+            PlayerController players,
+            ServerController server,
+            ConsoleWebSocketController console,
+            ChatWebSocketController chat) {
         return new JavalinExchangeServer(
-                plugin, consoleBuffer, chatBuffer, verifier, accessSolver, accessFilter,
-                serverDao, playerDao, http.ip(), http.port()
+                plugin, accessFilter, players, server, console, chat, http.ip(), http.port()
         );
     }
 
     @Provides
     @Singleton
-    public PixplazeConnection providePixplazeConnection(
-            MinecraftServerDao serverDao
-    ) {
-        var gateway = config.getString("pixplaze.gateway");
-        return new PixplazeConnection(plugin, serverDao, gateway != null ? gateway.trim() : null);
+    public Optional<PixplazeConnection> providePixplazeConnection(
+            PixplazeConfig.Gateway gateway,
+            PixplazeConfig.Authorization authorization,
+            MinecraftServerDao serverDao) {
+        var url = gateway.path();
+        if (url == null || url.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(new PixplazeConnection(plugin, serverDao, url.trim(), authorization));
     }
 
     @Provides
     @Singleton
     public PluginTokenVerifier providePluginTokenVerifier(
-            PixplazeConnection pixplazeConnection
-    ) {
-        return new PluginTokenVerifier(Optional.ofNullable(pixplazeConnection), logger);
+            Optional<PixplazeConnection> connection) {
+        return new PluginTokenVerifier(connection, plugin.getLogger());
     }
 }
 

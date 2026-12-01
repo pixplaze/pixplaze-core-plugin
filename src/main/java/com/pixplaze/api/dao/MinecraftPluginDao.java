@@ -4,10 +4,8 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.data.plugin.MinecraftPluginInfo;
-import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.util.ServerFiles;
 import com.pixplaze.util.Utils;
-import org.bukkit.Bukkit;
 import org.bukkit.Server;
 
 import java.io.*;
@@ -21,12 +19,11 @@ import java.util.stream.Collectors;
 
 @Singleton
 public class MinecraftPluginDao {
-    private final Server server = Bukkit.getServer();
-    private final PixplazeCorePlugin plugin;
+    private final Server server;
 
     @Inject
-    public MinecraftPluginDao(PixplazeCorePlugin plugin) {
-        this.plugin = plugin;
+    public MinecraftPluginDao(Server server) {
+        this.server = server;
     }
 
     public List<MinecraftPluginInfo> getEnabledPlugins() {

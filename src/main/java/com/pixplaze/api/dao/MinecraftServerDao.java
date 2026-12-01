@@ -2,6 +2,7 @@ package com.pixplaze.api.dao;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.google.inject.name.Named;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.MinecraftServerApi;
 import com.pixplaze.api.ext.data.player.MinecraftPlayerInfo;
@@ -9,6 +10,7 @@ import com.pixplaze.api.ext.data.player.MinecraftPlayerListInfo;
 import com.pixplaze.api.ext.data.plugin.MinecraftPluginInfo;
 import com.pixplaze.api.ext.data.server.*;
 import com.pixplaze.api.host.HostAddress;
+import com.pixplaze.api.host.resolver.ServerHostResolver;
 import com.pixplaze.api.nms.MinecraftServer;
 import com.pixplaze.api.reflection.Reflection;
 import com.pixplaze.api.state.ServerStateSnapshot;
@@ -38,27 +40,40 @@ public class MinecraftServerDao implements MinecraftServerApi {
 
     public static final String SERVER_ICON_NAME = "server-icon.png";
 
-    private final PixplazeCorePlugin plugin;
     private final Logger logger;
     private final Server server;
     private final Reflection minecraftServer = Reflection.provide(MinecraftServer::produce);
-    private final MinecraftServerCoreDao minecraftServerCoreDao = new MinecraftServerCoreDao();
+    private final MinecraftServerCoreDao minecraftServerCoreDao;
     private final MinecraftPlayerDao minecraftPlayerDao;
     private final MinecraftPluginDao minecraftPluginDao;
-    private PlayerSnapshots playerSnapshots;
+    private final PlayerSnapshots playerSnapshots;
+    private final ServerStateSnapshot serverStateSnapshot;
+    private final ServerHostResolver serverHostResolver;
+    private final PixplazeConfig.Api apiConfig;
+    private final PixplazeConfig.Http httpConfig;
 
     @Inject
     public MinecraftServerDao(
             PixplazeCorePlugin plugin,
-            Logger logger,
+            Server server,
+            @Named("pluginLogger") Logger logger,
+            MinecraftServerCoreDao serverCoreDao,
             MinecraftPlayerDao playerDao,
-            MinecraftPluginDao pluginDao) {
-        this.plugin = plugin;
+            MinecraftPluginDao pluginDao,
+            ServerStateSnapshot serverStateSnapshot,
+            ServerHostResolver serverHostResolver,
+            PixplazeConfig.Api apiConfig,
+            PixplazeConfig.Http httpConfig) {
         this.logger = logger;
-        this.server = plugin.getServer();
+        this.server = server;
+        this.minecraftServerCoreDao = serverCoreDao;
         this.minecraftPlayerDao = playerDao;
         this.minecraftPluginDao = pluginDao;
         this.playerSnapshots = new PlayerSnapshots(plugin);
+        this.serverStateSnapshot = serverStateSnapshot;
+        this.serverHostResolver = serverHostResolver;
+        this.apiConfig = apiConfig;
+        this.httpConfig = httpConfig;
     }
 
     @Override
@@ -186,18 +201,16 @@ public class MinecraftServerDao implements MinecraftServerApi {
     ///   (при регистрации Pixplaze подставит адрес из заявки);
     /// - MAP — только {@code public.map} с портом.
     public List<MinecraftServerHostInfo> getServerHosts() {
-        final var config = plugin.getConfig();
         final var serverAddress = getServerAddress();
-        final var httpPort = config.getInt(PixplazeConfig.HTTP_PORT, 25566);
         final var hosts = new ArrayList<MinecraftServerHostInfo>();
 
         serverAddress.ifPresent(address -> hosts.add(MinecraftServerHostInfo.server(address.host(), address.portOr(server.getPort()))));
 
-        final var api = HostAddress.parse(config.getString(PixplazeConfig.API_API))
+        final var api = HostAddress.parse(apiConfig.api())
                 .orElseGet(() -> new HostAddress(serverAddress.map(HostAddress::host).orElse(""), null));
-        hosts.add(new MinecraftServerHostInfo(null, api.host(), api.portOr(httpPort), MinecraftServerHostInfo.Type.API));
+        hosts.add(new MinecraftServerHostInfo(null, api.host(), api.portOr(httpConfig.port()), MinecraftServerHostInfo.Type.API));
 
-        HostAddress.parse(config.getString(PixplazeConfig.API_MAP))
+        HostAddress.parse(apiConfig.map())
                 .filter(address -> address.port() != null)
                 .ifPresent(address -> hosts.add(new MinecraftServerHostInfo(null, address.host(), address.port(), MinecraftServerHostInfo.Type.MAP)));
         return hosts;
@@ -261,15 +274,13 @@ public class MinecraftServerDao implements MinecraftServerApi {
     /// пересчитывает значение в главном потоке: читать Bukkit API отсюда, из потока Jetty,
     /// нельзя. {@code null} — если с запуска сервера на него ещё никто не заходил.
     private Long getMedianPing() {
-        final var snapshot = plugin.getServerStateSnapshot();
-        return snapshot == null ? null : snapshot.getMedianPing();
+        return serverStateSnapshot.getMedianPing();
     }
 
     /// Публичный адрес сервера — делегируем стратегии, выбранной плагином
     /// ({@code public.host → авто-детект по подключениям}).
     private Optional<HostAddress> getServerAddress() {
-        final var resolver = plugin.getServerHostResolver();
-        return resolver == null ? Optional.empty() : resolver.resolve();
+        return serverHostResolver.resolve();
     }
 
     public String getServerVersion() {

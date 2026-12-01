@@ -1,7 +1,5 @@
 package com.pixplaze.webapi;
 
-import com.google.inject.Inject;
-import com.google.inject.Singleton;
 import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.ext.OAuthException;
 import com.pixplaze.api.ext.PendingAuthorization;
@@ -12,6 +10,7 @@ import com.pixplaze.api.ext.data.server.MinecraftServerHeartbeatInfo;
 import com.pixplaze.api.ext.data.server.MinecraftServerHeartbeatResponse;
 import com.pixplaze.api.ext.data.server.MinecraftServerInfo;
 import com.pixplaze.auth.KeySource;
+import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -45,7 +44,6 @@ import java.util.logging.Logger;
  * public address; by the stored server id (re-authorization, any operator confirms) after the tokens are lost.
  * A failed device flow is not restarted automatically: every restart shows a new code to a human.
  */
-@Singleton
 public final class PixplazeConnection implements KeySource {
 
     private static final long REFRESH_MARGIN_SECONDS = 60;
@@ -87,17 +85,17 @@ public final class PixplazeConnection implements KeySource {
     /// Hash of the last player list web-api accepted (2xx); {@code null} after start — the list goes in full.
     private String deliveredPlayersHash;
 
-    @Inject
     public PixplazeConnection(
             PixplazeCorePlugin plugin,
             MinecraftServerDao serverDao,
-            String webApiUrl) {
+            String webApiUrl,
+            PixplazeConfig.Authorization authorization) {
         this.plugin = plugin;
         this.serverDao = serverDao;
         this.logger = plugin.getLogger();
         this.api = new HttpPixplazeWebApi(webApiUrl);
         this.serverCredentialsStore = new ServerCredentialsStore(plugin.getDataFolder().toPath().resolve("credentials.json"));
-        this.players = new PlayerAuthorization(plugin, api, executor, this::serverId);
+        this.players = new PlayerAuthorization(plugin, api, executor, this::serverId, authorization);
     }
 
     /// Sign-in of players: shares the network thread, so player and server refreshes never overlap.
