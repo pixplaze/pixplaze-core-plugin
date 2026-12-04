@@ -209,11 +209,11 @@ public class MinecraftServerDao implements MinecraftServerApi {
 
         serverAddress.ifPresent(address -> hosts.add(MinecraftServerHostInfo.server(address.host(), address.portOr(server.getPort()))));
 
-        final var api = HostAddress.parse(config.getString(PixplazeConfig.API_API))
+        final var api = HostAddress.parse(config.getString(PixplazeConfig.ADDRESSES_API))
                 .orElseGet(() -> new HostAddress(serverAddress.map(HostAddress::host).orElse(""), null));
         hosts.add(new MinecraftServerHostInfo(null, api.host(), api.portOr(httpPort), MinecraftServerHostInfo.Type.API));
 
-        HostAddress.parse(config.getString(PixplazeConfig.API_MAP))
+        HostAddress.parse(config.getString(PixplazeConfig.ADDRESSES_MAP))
                 .filter(address -> address.port() != null)
                 .ifPresent(address -> hosts.add(new MinecraftServerHostInfo(null, address.host(), address.port(), MinecraftServerHostInfo.Type.MAP)));
         return hosts;

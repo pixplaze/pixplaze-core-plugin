@@ -18,6 +18,14 @@ final class ServerCredentialsStore {
         this.file = file;
     }
 
+    Optional<ServerCredentials> get() {
+        if (serverCredentials == null) {
+            return load();
+        }
+
+        return Optional.ofNullable(serverCredentials);
+    }
+
     Optional<ServerCredentials> load() {
         if (!Files.exists(file)) {
             return Optional.empty();
