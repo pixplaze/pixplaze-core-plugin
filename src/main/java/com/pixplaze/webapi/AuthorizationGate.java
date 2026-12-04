@@ -2,7 +2,9 @@ package com.pixplaze.webapi;
 
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
@@ -17,6 +19,8 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.vehicle.VehicleEnterEvent;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.time.Duration;
@@ -113,13 +117,13 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     }
 
     @Override
-    public void onSignedIn(UUID id) {
-        Optional.ofNullable(plugin.getServer().getPlayer(id)).ifPresent(this::release);
+    public void onSignedIn(UUID playerUuid) {
+        Optional.ofNullable(plugin.getServer().getPlayer(playerUuid)).ifPresent(this::release);
     }
 
     @Override
-    public void onUnavailable(UUID id) {
-        final var player = plugin.getServer().getPlayer(id);
+    public void onUnavailable(UUID playerUuid) {
+        final var player = plugin.getServer().getPlayer(playerUuid);
         if (player == null) {
             return;
         }
@@ -135,23 +139,23 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private void requireLogin(Player player) {
         if (autoLogin) {
             player.sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze to play on this server.");
-            final var id = player.getUniqueId();
+            final var playerUuid = player.getUniqueId();
             connection.startLogin(player, message -> {
                 if (plugin.isEnabled()) {
                     plugin.getServer().getScheduler().runTask(plugin,
-                            () -> Optional.ofNullable(plugin.getServer().getPlayer(id)).ifPresent(online -> online.sendMessage(message)));
+                            () -> Optional.ofNullable(plugin.getServer().getPlayer(playerUuid)).ifPresent(online -> online.sendMessage(message)));
                 }
             });
         } else {
             player.sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze to play on this server: /pixplaze login");
         }
         if (!timeout.isZero()) {
-            final var id = player.getUniqueId();
-            kicks.put(id, plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-                kicks.remove(id);
-                final var online = plugin.getServer().getPlayer(id);
-                if (online != null && frozen.contains(id)) {
-                    online.kickPlayer("Sign in to Pixplaze and join again");
+            final var playerUuid = player.getUniqueId();
+            kicks.put(playerUuid, plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+                kicks.remove(playerUuid);
+                final var onlinePlayer = plugin.getServer().getPlayer(playerUuid);
+                if (onlinePlayer != null && frozen.contains(playerUuid)) {
+                    onlinePlayer.kickPlayer("Sign in to Pixplaze and join again");
                 }
             }, timeout.toSeconds() * TICKS_PER_SECOND));
         }
@@ -160,6 +164,15 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private void freeze(Player player) {
         frozen.add(player.getUniqueId());
         permanentTitleSender.start(player);
+
+        player.addPotionEffect(new PotionEffect(
+                PotionEffectType.BLINDNESS,
+                PotionEffect.INFINITE_DURATION,
+                0,
+                false,
+                false,
+                false
+        ));
 
         player.setGravity(false); // Игрок зависает в воздухе, клиент больше не тянет его вниз
         player.setAllowFlight(true);
@@ -180,24 +193,33 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
             AuthorizationTitles.sendAuthorized(player);
         }
 
+        final var canFly = List.of(GameMode.CREATIVE, GameMode.SPECTATOR)
+                .contains(player.getGameMode());
+        player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.0F);
+        player.removePotionEffect(PotionEffectType.BLINDNESS);
+
         player.setFallDistance(0.0f); // Сбрасываем накопленную высоту падения
         player.setGravity(true);
-        player.setAllowFlight(false);
-        player.setFlying(false);
+        player.setAllowFlight(canFly);
+        player.setFlying(canFly);
     }
 
-    private void cancelKick(UUID id) {
-        Optional.ofNullable(kicks.remove(id)).ifPresent(BukkitTask::cancel);
+    private void cancelKick(UUID playerUuuid) {
+        Optional.ofNullable(kicks.remove(playerUuuid)).ifPresent(BukkitTask::cancel);
     }
 
     private boolean isFrozen(Object entity) {
         return entity instanceof Player player && frozen.contains(player.getUniqueId());
     }
 
-    private void cancelIfFrozen(Object entity, Cancellable event) {
-        if (isFrozen(entity)) {
+    private boolean cancelIfFrozen(Object entity, Cancellable event) {
+        final var isFrozen = isFrozen(entity);
+
+        if (isFrozen) {
             event.setCancelled(true);
         }
+
+        return isFrozen;
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -299,7 +321,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncPlayerChatEvent event) {
-        if (isFrozen(event.getPlayer())) {
+        if (cancelIfFrozen(event.getPlayer(), event)) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze first: /pixplaze login");
         }
@@ -307,12 +329,18 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onCommand(PlayerCommandPreprocessEvent event) {
-        if (!isFrozen(event.getPlayer())) {
-            return;
+        if (cancelIfFrozen(event.getPlayer(), event)) {
+            final var command = event.getMessage().split(" ", 2)[0].toLowerCase(Locale.ROOT);
+            if (!command.equals(LOGIN_COMMAND)) {
+                event.setCancelled(true);
+                event.getPlayer().sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze first: /pixplaze login");
+            }
         }
-        final var command = event.getMessage().split(" ", 2)[0].toLowerCase(Locale.ROOT);
-        if (!command.equals(LOGIN_COMMAND)) {
-            event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onGameMode(PlayerGameModeChangeEvent event) {
+        if (cancelIfFrozen(event.getPlayer(), event)) {
             event.getPlayer().sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze first: /pixplaze login");
         }
     }
