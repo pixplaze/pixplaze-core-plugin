@@ -76,6 +76,21 @@ final class WebApiHttp {
         return response.body() == null || response.body().isBlank() ? null : json.fromJson(response.body(), responseType);
     }
 
+    void putJson(String path, String accessToken, Object body) {
+        final var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                .timeout(TIMEOUT)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer " + accessToken)
+                .PUT(HttpRequest.BodyPublishers.ofString(json.toJson(body)))
+                .build();
+
+        final var response = send(request);
+        if (response.statusCode() / 100 != 2) {
+            throw new WebApiException(response.statusCode(), response.body());
+        }
+    }
+
     /// GET with a Bearer token, raw response body.
     String getRaw(String path, String accessToken) {
         final var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
