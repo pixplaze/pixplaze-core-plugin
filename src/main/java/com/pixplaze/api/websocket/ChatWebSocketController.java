@@ -66,7 +66,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
         final var command = text.substring(1).strip();
         final var label = label(command);
         switch (label) {
-            // Личное сообщение в общий чат не попадает: ChatBuffer его не ловит
+            // Личное сообщение в общий чат не попадает: BukkitChatRelay его не ловит
             case "msg", "tell", "w", "me" -> runOnMainThread(() -> dispatchAsConsole(command));
             case "list" -> runOnMainThread(() -> reply(context, onlinePlayers()));
             case "help" -> reply(context, HELP);
