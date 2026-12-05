@@ -3,6 +3,7 @@ package com.pixplaze.message;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo.Type;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.util.ChatFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
@@ -20,7 +21,6 @@ import org.bukkit.event.server.BroadcastMessageEvent;
 import org.bukkit.event.server.ServerCommandEvent;
 
 import java.util.Collection;
-import java.util.IllegalFormatException;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -65,23 +65,12 @@ public class BukkitChatRelay extends MessageRelay implements Listener {
 
         final var player = event.getPlayer();
         final var displayName = player.getDisplayName();
-
         add(new MinecraftMessageInfo(
                 Type.CHAT,
                 displayName,
                 player.getUniqueId(),
-                formatChat(event.getFormat(), displayName, event.getMessage()),
+                ChatFormatter.format(event.getFormat(), displayName, event.getMessage(), plugin.getLogger()),
                 System.currentTimeMillis()));
-    }
-
-    // TODO: Возможно вынести в тулзу?
-    private String formatChat(String format, String displayName, String message) {
-        try {
-            return String.format(format, displayName, message);
-        } catch (IllegalFormatException e) {
-            plugin.getLogger().fine("Invalid chat format '%s': %s".formatted(format, e.getMessage()));
-            return message;
-        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
