@@ -1,12 +1,13 @@
 package com.pixplaze.api.websocket;
 
+import com.google.inject.Inject;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.dao.MinecraftServerDao;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
-import com.pixplaze.auth.PluginAccess;
+import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
-import com.pixplaze.message.ChatBuffer;
+import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.websocket.WsMessageContext;
 import org.bukkit.Bukkit;
@@ -26,18 +27,29 @@ public class ChatWebSocketController extends MessageWebSocketController {
     private static final String WEB_PREFIX = "[Web] ";
     private static final String HELP = "Commands: /msg <player> <message> (/tell, /w), /me <action>, /list, /help";
 
-    private final ChatBuffer chatBuffer;
-    private final MinecraftServerDao minecraftServerDao = new MinecraftServerDao(plugin);
-    private final MinecraftPlayerDao minecraftPlayerDao = new MinecraftPlayerDao(plugin);
+    private final PluginAccessSolver accessSolver;
+    private final MinecraftServerDao serverDao;
+    private final MinecraftPlayerDao playerDao;
+    private final BukkitChatRelay chatBuffer;
 
-    public ChatWebSocketController(PixplazeCorePlugin plugin, ChatBuffer chatBuffer, PluginTokenVerifier verifier) {
+    @Inject
+    public ChatWebSocketController(
+            PixplazeCorePlugin plugin,
+            PluginAccessSolver accessSolver,
+            MinecraftServerDao serverDao,
+            MinecraftPlayerDao playerDao,
+            BukkitChatRelay chatBuffer,
+            PluginTokenVerifier verifier) {
         super(plugin, "/chat", chatBuffer, verifier);
+        this.accessSolver = accessSolver;
+        this.serverDao = serverDao;
+        this.playerDao = playerDao;
         this.chatBuffer = chatBuffer;
     }
 
     @Override
     protected boolean isAllowed(VerifiedToken token) {
-        return PluginAccess.canUseChat(token);
+        return accessSolver.canUseChat(token);
     }
 
     @Override
@@ -54,7 +66,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
         final var command = text.substring(1).strip();
         final var label = label(command);
         switch (label) {
-            // Личное сообщение в общий чат не попадает: ChatBuffer его не ловит
+            // Личное сообщение в общий чат не попадает: BukkitChatRelay его не ловит
             case "msg", "tell", "w", "me" -> runOnMainThread(() -> dispatchAsConsole(command));
             case "list" -> runOnMainThread(() -> reply(context, onlinePlayers()));
             case "help" -> reply(context, HELP);
@@ -63,7 +75,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
     }
 
     /// Сообщение веб-клиента всем игрокам и в лог от имени игрока из токена. Не через
-    /// {@code Bukkit.broadcastMessage}: его поймал бы {@link ChatBuffer} как {@code BROADCAST},
+    /// {@code Bukkit.broadcastMessage}: его поймал бы {@link BukkitChatRelay} как {@code BROADCAST},
     /// а это сообщение — {@code WEB}. Вызывать только в главном потоке.
     private void sendWebMessage(VerifiedToken token, String text) {
         final var author = token.playerName() != null ? token.playerName() : token.subject();
@@ -76,8 +88,8 @@ public class ChatWebSocketController extends MessageWebSocketController {
 
     /// Ответ на {@code /list}. Вызывать только в главном потоке.
     private String onlinePlayers() {
-        final var names = minecraftPlayerDao.getOnlinePlayerNames();
-        return "Online %d/%d: %s".formatted(names.size(), minecraftServerDao.getMaxPlayers(), String.join(", ", names));
+        final var names = playerDao.getOnlinePlayerNames();
+        return "Online %d/%d: %s".formatted(names.size(), serverDao.getMaxPlayers(), String.join(", ", names));
     }
 
     /// Метка команды без пространства имён: {@code minecraft:msg Steve hi} → {@code msg}.

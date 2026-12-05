@@ -1,7 +1,8 @@
 package com.pixplaze.api.dao;
 
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
 import com.pixplaze.api.ext.data.player.MinecraftPlayerInfo;
-import com.pixplaze.plugin.PixplazeCorePlugin;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.Server;
 import org.bukkit.Statistic;
@@ -13,14 +14,14 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
 
+@Singleton
 public class MinecraftPlayerDao {
 
-    private final PixplazeCorePlugin plugin;
     private final Server server;
 
-    public MinecraftPlayerDao(PixplazeCorePlugin plugin) {
-        this.plugin = plugin;
-        this.server = plugin.getServer();
+    @Inject
+    public MinecraftPlayerDao(Server server) {
+        this.server = server;
     }
 
     public MinecraftPlayerInfo getPlayerInfo(@Nonnull UUID uuid) {

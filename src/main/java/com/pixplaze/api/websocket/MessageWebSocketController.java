@@ -11,7 +11,7 @@ import com.pixplaze.auth.VerifierNotReadyException;
 import com.pixplaze.exchange.ExchangeController;
 import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.exchange.JavalinGsonWrapper;
-import com.pixplaze.message.MessageBuffer;
+import com.pixplaze.message.MessageRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.apibuilder.ApiBuilder;
 import io.javalin.json.JsonMapper;
@@ -27,47 +27,37 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 
-/// Websocket-поток сообщений {@link MessageBuffer}: при подключении клиент получает историю первым
-/// кадром (JSON-массив {@link MinecraftMessageInfo}), дальше — каждое новое сообщение отдельным
-/// кадром (JSON-объект). Входящие сообщения клиента разбирает наследник в {@link #handleMessage}.
-///
-/// Отправка неблокирующая: рассылку зовут поток лога (в том числе главный поток сервера) и
-/// обработчики событий чата, и ждать сеть медленного клиента им нельзя. Кадр встаёт в очередь
-/// Jetty; размер очереди и тайм-аут записи ограничивает Jetty ({@link JavalinExchangeServer}).
-/// Неудачная отправка (клиент отключился, не успевает читать) убирает только этого клиента
-/// и закрывает его соединение — он переподключится и получит историю заново; наружу ошибка не уходит.
-///
-/// Авторизация — первым кадром `{"type":"AUTH","token":…}` с токеном доступа к плагину; история и рассылка —
-/// только после него. Без кадра за {@link #AUTH_TIMEOUT}, с неверным или истёкшим токеном — закрытие
-/// {@value #CLOSE_UNAUTHORIZED}; токен верный, но прав нет ({@link #isAllowed}) — {@value #CLOSE_FORBIDDEN}.
-/// Проверить токен пока нечем (сервер не подключён к Pixplaze, ключи не загружены) — {@value #CLOSE_TRY_AGAIN_LATER}:
-/// токен, возможно, верный, клиент переподключается с паузой и тем же токеном, а не обменивает новый в цикле.
-/// Новый кадр `AUTH` заменяет токен без переподключения; не прислали до {@code exp} — закрытие 4401.
+/// Base controller for authenticated chat and console WebSocket streams.
+/// After the initial `AUTH` frame, sends history as a JSON array and then streams new messages as JSON objects.
 public abstract class MessageWebSocketController implements ExchangeController<JavalinExchangeServer> {
 
-    /// Коды закрытия (диапазон 4000–4999 отведён приложениям, RFC 6455).
+    /// Application-specific close codes in the RFC 6455 range.
     static final int CLOSE_UNAUTHORIZED = 4401;
     static final int CLOSE_FORBIDDEN = 4403;
     static final int CLOSE_TRY_AGAIN_LATER = WsCloseStatus.TRY_AGAIN_LATER.getCode();
     private static final Duration AUTH_TIMEOUT = Duration.ofSeconds(5);
     private static final String AUTH_TYPE = "AUTH";
 
-    /// Тот же маппер, что у Javalin; JSON собирается один раз на рассылку, а не на каждого клиента.
+    /// Uses Javalin's JSON mapper to serialize each broadcast once.
     private static final JsonMapper JSON = new JavalinGsonWrapper();
 
+    // TODO: отвязать от plugin
     protected final PixplazeCorePlugin plugin;
     private final String path;
-    private final MessageBuffer buffer;
-    /// Открытые подключения: добавляют и удаляют потоки Jetty, рассылают потоки источника буфера.
-    /// {@link WsContext} равны по сессии, поэтому контексты подключения, сообщения и закрытия
-    /// одного клиента — один элемент. Значение — последний проверенный токен клиента: кто пишет.
+    private final MessageRelay buffer;
+    /// Latest verified token per authorized session. {@link WsContext} keys compare by session.
     private final Map<WsContext, VerifiedToken> contexts = new ConcurrentHashMap<>();
-    /// Тайм-аут кадра AUTH (до авторизации) или срок токена (после): по нему соединение закрывается.
+    /// Pending session close tasks for the initial `AUTH` timeout or token expiry.
     private final Map<WsContext, ScheduledFuture<?>> deadlines = new ConcurrentHashMap<>();
     private final PluginTokenVerifier verifier;
     private final ScheduledExecutorService scheduler;
 
-    protected MessageWebSocketController(PixplazeCorePlugin plugin, String path, MessageBuffer buffer, PluginTokenVerifier verifier) {
+    /// Subscribes to the message relay and initializes the authentication scheduler.
+    protected MessageWebSocketController(
+            PixplazeCorePlugin plugin,
+            String path,
+            MessageRelay buffer,
+            PluginTokenVerifier verifier) {
         this.plugin = plugin;
         this.path = path;
         this.buffer = buffer;
@@ -80,19 +70,18 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         this.buffer.addHandler(this::broadcast);
     }
 
-    /// Входящее сообщение клиента: уже без пробелов по краям, непустое и однострочное.
-    /// {@code token} — последний проверенный токен этого клиента.
+    /// Handles a trimmed, nonempty, single-line message using the client's latest verified token.
     protected abstract void handleMessage(WsMessageContext context, VerifiedToken token, String text);
 
-    /// Права проверенного токена на этот поток: роль из токена и состояние сервера.
+    /// Checks stream access using the verified token and current server state.
     protected abstract boolean isAllowed(VerifiedToken token);
 
-    /// Остановить таймеры: вызывается при остановке HTTP-сервера.
+    /// Stops authentication timers and closes authorized sessions during HTTP shutdown.
     public void stop() {
-        buffer.detach();
         scheduler.shutdownNow();
         contexts.keySet().forEach(this::closeOnReloading);
         contexts.clear();
+        deadlines.clear();
         try {
             Thread.sleep(50);
         } catch (InterruptedException e) {
@@ -100,6 +89,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         }
     }
 
+    /// Registers the WebSocket route and session handlers.
     @Override
     public void register() {
         ApiBuilder.ws(path, config -> {
@@ -154,7 +144,8 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         handleMessage(context, token, text);
     }
 
-    /// Первый кадр AUTH открывает поток (история первым кадром ответа), следующие заменяют токен.
+    /// Verifies the token and opens or refreshes the session.
+    /// If signing keys are unavailable, asks the client to retry later with the same token.
     private void authorize(WsContext context, String token) {
         final VerifiedToken verified;
         try {
@@ -187,7 +178,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         plugin.getLogger().finest("WS %s authorized, active connections: %d".formatted(path, contexts.size()));
     }
 
-    /// Токен из кадра `{"type":"AUTH","token":…}`; иначе {@code null} — это обычное сообщение.
+    /// Extracts the token from an `AUTH` frame, or returns {@code null} for other messages.
     private static String authToken(String text) {
         if (!text.startsWith("{")) {
             return null;
@@ -239,7 +230,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         }
     }
 
-    /// Ответ одному клиенту, в историю не попадает. Клиент уже отключился — ответ некому.
+    /// Sends a private reply to an authorized session outside the shared history.
     protected void reply(WsContext context, String text) {
         if (!contexts.containsKey(context)) {
             return;
@@ -249,7 +240,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         send(context, JSON.toJsonString(message, MinecraftMessageInfo.class));
     }
 
-    /// Задача в главном потоке сервера: команды и рассылка трогают мир и игроков.
+    /// Schedules work on the server's main thread while the plugin is enabled.
     protected void runOnMainThread(Runnable task) {
         // Выключающийся плагин задачу не поставит: планировщик бросит исключение в поток Jetty
         if (!plugin.isEnabled()) {
@@ -262,9 +253,8 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         }
     }
 
-    /// Как команда, набранная в консоли сервера: сначала {@link ServerCommandEvent} — его видят, отменяют
-    /// и переписывают другие плагины (сам {@code dispatchCommand} событие не создаёт), затем запуск.
-    /// Команда без ведущего «/». Вызывать только в главном потоке.
+    /// Fires {@link ServerCommandEvent}, then dispatches the resulting command as console if allowed.
+    /// Call on the main thread with the command text after the leading slash.
     protected static void dispatchAsConsole(String command) {
         final var sender = Bukkit.getConsoleSender();
         final var event = new ServerCommandEvent(sender, command);
@@ -282,8 +272,8 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         contexts.keySet().forEach(context -> send(context, json));
     }
 
-    /// Неблокирующая отправка кадра: Jetty ставит асинхронные кадры в очередь сессии по порядку,
-    /// замок не нужен. Возвращает, принят ли кадр; иначе клиент уже убран и отключён.
+    /// Queues a text frame without blocking and reports whether submission succeeded.
+    /// Drops the session if delivery fails.
     private boolean send(WsContext context, String json) {
         try {
             context.session.sendText(json, new Callback() {
@@ -301,11 +291,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         }
     }
 
-    /// Убрать клиента из рассылки и закрыть его соединение: отправка не удалась — клиент отключился,
-    /// не успевает читать (очередь Jetty полна, {@code WritePendingException}) или истёк тайм-аут записи.
-    /// Jetty в последних двух случаях соединение не закрывает, а клиенту без пропущенных кадров
-    /// нужна история заново — её он получит при переподключении. Отключение клиента — штатная
-    /// ситуация, поэтому без стека и на уровне {@code fine}.
+    /// Disconnects a client after a send failure so it can recover the history on reconnect.
     private void drop(WsContext context, Object reason) {
         if (contexts.remove(context) != null) {
             plugin.getLogger().fine("WS %s client dropped: %s".formatted(path, reason));

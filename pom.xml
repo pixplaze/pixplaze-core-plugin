@@ -31,14 +31,6 @@
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>3.2.0</version>
-                <configuration>
-                    <outputDirectory>${env.PIXPLAZE_PLUGIN_DIR}</outputDirectory>
-                </configuration>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.5</version>
             </plugin>
@@ -48,11 +40,32 @@
                 <version>3.5.1</version>
 
                 <configuration>
+                    <!-- Сразу кладем готовый JAR с библиотеками в папку плагинов сервера -->
+                    <outputFile>${env.PIXPLAZE_PLUGIN_DIR}/${project.build.finalName}.jar</outputFile>
                     <minimizeJar>true</minimizeJar>
                     <filters>
                         <!-- jjwt находит реализацию по имени класса: minimizeJar её не видит и вырезал бы -->
                         <filter>
                             <artifact>io.jsonwebtoken:*</artifact>
+                            <includes>
+                                <include>**</include>
+                            </includes>
+                        </filter>
+                        <!-- Guice использует рефлексию и CGLIB/ASM: защищаем от удаления при minimizeJar -->
+                        <filter>
+                            <artifact>com.google.inject:*</artifact>
+                            <includes>
+                                <include>**</include>
+                            </includes>
+                        </filter>
+                        <filter>
+                            <artifact>jakarta.inject:*</artifact>
+                            <includes>
+                                <include>**</include>
+                            </includes>
+                        </filter>
+                        <filter>
+                            <artifact>aopalliance:*</artifact>
                             <includes>
                                 <include>**</include>
                             </includes>
@@ -63,6 +76,19 @@
                         <relocation>
                             <pattern>io.jsonwebtoken</pattern>
                             <shadedPattern>com.pixplaze.libs.jjwt</shadedPattern>
+                        </relocation>
+                        <!-- Переносим пакеты Guice и его зависимости -->
+                        <relocation>
+                            <pattern>com.google.inject</pattern>
+                            <shadedPattern>com.pixplaze.libs.guice</shadedPattern>
+                        </relocation>
+                        <relocation>
+                            <pattern>jakarta.inject</pattern>
+                            <shadedPattern>com.pixplaze.libs.jakarta.inject</shadedPattern>
+                        </relocation>
+                        <relocation>
+                            <pattern>org.aopalliance</pattern>
+                            <shadedPattern>com.pixplaze.libs.aopalliance</shadedPattern>
                         </relocation>
                     </relocations>
                     <transformers>
@@ -80,6 +106,7 @@
                 </executions>
             </plugin>
         </plugins>
+
     </build>
 
     <repositories>
@@ -112,7 +139,6 @@
             <artifactId>pixplaze-ext-api</artifactId>
             <version>1.0.3</version>
         </dependency>
-        <!-- Проверка JWT (ES256, JWKS): подпись не пишем сами -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
@@ -128,6 +154,12 @@
             <artifactId>junit-jupiter</artifactId>
             <version>6.0.3</version>
             <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.google.inject</groupId>
+            <artifactId>guice</artifactId>
+            <version>7.0.0</version>
+            <scope>compile</scope>
         </dependency>
 
     </dependencies>

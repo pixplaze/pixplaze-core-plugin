@@ -1,6 +1,8 @@
 package com.pixplaze.api.dao;
 
-import com.pixplaze.api.dao.plugin.MinecraftPluginDao;
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.google.inject.name.Named;
 import com.pixplaze.api.exception.PixplazeApiException;
 import com.pixplaze.api.ext.MinecraftServerApi;
 import com.pixplaze.api.ext.data.player.MinecraftPlayerInfo;
@@ -8,6 +10,7 @@ import com.pixplaze.api.ext.data.player.MinecraftPlayerListInfo;
 import com.pixplaze.api.ext.data.plugin.MinecraftPluginInfo;
 import com.pixplaze.api.ext.data.server.*;
 import com.pixplaze.api.host.HostAddress;
+import com.pixplaze.api.host.resolver.ServerHostResolver;
 import com.pixplaze.api.nms.MinecraftServer;
 import com.pixplaze.api.reflection.Reflection;
 import com.pixplaze.api.state.ServerStateSnapshot;
@@ -32,26 +35,46 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
+@Singleton
 public class MinecraftServerDao implements MinecraftServerApi {
 
     public static final String SERVER_ICON_NAME = "server-icon.png";
 
-    private final PixplazeCorePlugin plugin;
     private final Logger logger;
     private final Server server;
-    private final Reflection minecraftServer = Reflection.provide(MinecraftServer::produce);
-    private final MinecraftServerCoreDao minecraftServerCoreDao = new MinecraftServerCoreDao();
+    private final Reflection minecraftServer;
+    private final MinecraftServerCoreDao minecraftServerCoreDao;
     private final MinecraftPlayerDao minecraftPlayerDao;
     private final MinecraftPluginDao minecraftPluginDao;
-    private PlayerSnapshots playerSnapshots;
+    private final PlayerSnapshots playerSnapshots;
+    private final ServerStateSnapshot serverStateSnapshot;
+    private final ServerHostResolver serverHostResolver;
+    private final PixplazeConfig.Api apiConfig;
+    private final PixplazeConfig.Http httpConfig;
 
-    public MinecraftServerDao(PixplazeCorePlugin plugin) {
-        this.plugin = plugin;
-        this.logger = plugin.getLogger();
-        this.server = plugin.getServer();
-        this.minecraftPlayerDao = new MinecraftPlayerDao(plugin);
-        this.minecraftPluginDao = new MinecraftPluginDao(plugin);
+    @Inject
+    public MinecraftServerDao(
+            PixplazeCorePlugin plugin,
+            Server server,
+            @Named("pluginLogger") Logger logger,
+            MinecraftServerCoreDao serverCoreDao,
+            MinecraftPlayerDao playerDao,
+            MinecraftPluginDao pluginDao,
+            ServerStateSnapshot serverStateSnapshot,
+            ServerHostResolver serverHostResolver,
+            PixplazeConfig.Api apiConfig,
+            PixplazeConfig.Http httpConfig) {
+        this.logger = logger;
+        this.server = server;
+        this.minecraftServer = Reflection.provide(() -> MinecraftServer.produce(plugin));
+        this.minecraftServerCoreDao = serverCoreDao;
+        this.minecraftPlayerDao = playerDao;
+        this.minecraftPluginDao = pluginDao;
         this.playerSnapshots = new PlayerSnapshots(plugin);
+        this.serverStateSnapshot = serverStateSnapshot;
+        this.serverHostResolver = serverHostResolver;
+        this.apiConfig = apiConfig;
+        this.httpConfig = httpConfig;
     }
 
     @Override
@@ -74,29 +97,6 @@ public class MinecraftServerDao implements MinecraftServerApi {
                 .state(state)
                 .plugins(plugins)
                 .build();
-    }
-
-//    private void testNms() {
-//        final var serverPlayer = net.minecraft.server.MinecraftServer.getServer().getPlayerList().getPlayerByName("Emberati");
-//    }
-
-    private void testReflection() {
-        try {
-            final var minecraftServer = Reflection.provide(MinecraftServer::produce);
-            final var playerList = Reflection.wrap(minecraftServer.call("getPlayerList"));
-            final var player = Reflection.wrap(playerList.call("getPlayerByName", "Emberati"));
-            final var profile = Reflection.wrap(player.call("getGameProfile"));
-            final var properties = Reflection.wrap(profile.call("getProperties"));
-            final var propertiesMap = Reflection.wrap(properties.debug().methods().named("get").get(0).invoke(properties.getReflectedObject(), "textures"));
-            final var property = Reflection.provide(
-                    "com.mojang.authlib.properties.Property",
-                    "textures",
-                    "ewogICJ0aW1lc3RhbXAiIDogMTc0Nzc4NTc4MjI3NSwKICAicHJvZmlsZUlkIiA6ICJjMDFmM2QwYTU4Y2E0YWVhYTFiOTVjZjhmMTcyYjY2NCIsCiAgInByb2ZpbGVOYW1lIiA6ICJFbWJlcmF0aSIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9lNWFhMjA0ODRkMTM2ZTJhZGVkZDUxMjk1ZGJiN2JmNDAwNWMwY2VmYWY0OGIxOTVkMjZmNzczMDhjNDEwNDA3IgogICAgfSwKICAgICJDQVBFIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9jZDlkODJhYjE3ZmQ5MjAyMmRiZDRhODZjZGU0YzM4MmE3NTQwZTExN2ZhZTdiOWEyODUzNjU4NTA1YTgwNjI1IgogICAgfQogIH0KfQ==",
-                    "nojeWCkdmZnpLbLBAoU11p00YnMHf2W5wsv6jhavKcAmk7LHqXhYqsWEuzx9pGqmDpmUk57fl3gCm6FOgofWfp qrgaC5TLWYDTvabHKuJM2TE SjGIotvt2w1zbSplTgC3XDynMJpBIn2rVsFN6T11L70n4KH6iT5n1LNiciE5L2wqp7BEkVqORFEdialCa1gPQZx/FCuz1vGvrLiApzurX1HmNNSEPsvZQNtoTbMww99gbN9/ZlVOI0G7tiiUOhbWZ5rU07iZUZ6PYrumipE7Fwfty kHgKUyK726GTrg4XdR53GSPw1Ps9ZIvLgGRDKsDKCxorCRPHAM6tECWfaUKIxT2YRvKOdEiLe6Hh0Cd1YDBTestg4/1OS7C CXIJEVa1cuNEf2J40mTmGsYeBl2FLe3rCzl43 En4vgFPdhLnH4bKruPoTrhFot9AD9OU9e PLadwwycJezkPeb3YR/GJOTIJ63t3 0fENaorZ9qXlOHYlAWJbhRwru tZpN03fgVjr vRSzVwsupAo zjvGYDdPnlJb7nEI3pYe MEPg73qY3bFyTVbg7dj5C6981 1P0AUTDO7 1rSdwRC6Ij/iHV3mRjhlGBYq1KMHDuekuzZQK6qPJE5Im3OjeduphF3 85SvwONlBqDcLb3Me/pyl9DXf1lh/rLuvnTFc="
-            );
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
     }
 
     /// Тело heartbeat в web-api ({@link MinecraftServerHeartbeatInfo}): только то, за что отвечает плагин, —
@@ -202,18 +202,16 @@ public class MinecraftServerDao implements MinecraftServerApi {
     ///   (при регистрации Pixplaze подставит адрес из заявки);
     /// - MAP — только {@code public.map} с портом.
     public List<MinecraftServerHostInfo> getServerHosts() {
-        final var config = plugin.getConfig();
         final var serverAddress = getServerAddress();
-        final var httpPort = config.getInt(PixplazeConfig.HTTP_PORT, 25566);
         final var hosts = new ArrayList<MinecraftServerHostInfo>();
 
         serverAddress.ifPresent(address -> hosts.add(MinecraftServerHostInfo.server(address.host(), address.portOr(server.getPort()))));
 
-        final var api = HostAddress.parse(config.getString(PixplazeConfig.API_API))
+        final var api = HostAddress.parse(apiConfig.api())
                 .orElseGet(() -> new HostAddress(serverAddress.map(HostAddress::host).orElse(""), null));
-        hosts.add(new MinecraftServerHostInfo(null, api.host(), api.portOr(httpPort), MinecraftServerHostInfo.Type.API));
+        hosts.add(new MinecraftServerHostInfo(null, api.host(), api.portOr(httpConfig.port()), MinecraftServerHostInfo.Type.API));
 
-        HostAddress.parse(config.getString(PixplazeConfig.API_MAP))
+        HostAddress.parse(apiConfig.map())
                 .filter(address -> address.port() != null)
                 .ifPresent(address -> hosts.add(new MinecraftServerHostInfo(null, address.host(), address.port(), MinecraftServerHostInfo.Type.MAP)));
         return hosts;
@@ -277,15 +275,13 @@ public class MinecraftServerDao implements MinecraftServerApi {
     /// пересчитывает значение в главном потоке: читать Bukkit API отсюда, из потока Jetty,
     /// нельзя. {@code null} — если с запуска сервера на него ещё никто не заходил.
     private Long getMedianPing() {
-        final var snapshot = plugin.getServerStateSnapshot();
-        return snapshot == null ? null : snapshot.getMedianPing();
+        return serverStateSnapshot.getMedianPing();
     }
 
     /// Публичный адрес сервера — делегируем стратегии, выбранной плагином
     /// ({@code public.host → авто-детект по подключениям}).
     private Optional<HostAddress> getServerAddress() {
-        final var resolver = plugin.getServerHostResolver();
-        return resolver == null ? Optional.empty() : resolver.resolve();
+        return serverHostResolver.resolve();
     }
 
     public String getServerVersion() {
