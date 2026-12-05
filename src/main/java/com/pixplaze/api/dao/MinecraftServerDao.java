@@ -42,7 +42,7 @@ public class MinecraftServerDao implements MinecraftServerApi {
 
     private final Logger logger;
     private final Server server;
-    private final Reflection minecraftServer = Reflection.provide(MinecraftServer::produce);
+    private final Reflection minecraftServer;
     private final MinecraftServerCoreDao minecraftServerCoreDao;
     private final MinecraftPlayerDao minecraftPlayerDao;
     private final MinecraftPluginDao minecraftPluginDao;
@@ -66,6 +66,7 @@ public class MinecraftServerDao implements MinecraftServerApi {
             PixplazeConfig.Http httpConfig) {
         this.logger = logger;
         this.server = server;
+        this.minecraftServer = Reflection.provide(() -> MinecraftServer.produce(plugin));
         this.minecraftServerCoreDao = serverCoreDao;
         this.minecraftPlayerDao = playerDao;
         this.minecraftPluginDao = pluginDao;
