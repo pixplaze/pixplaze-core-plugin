@@ -7,8 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
- * Relays messages to its handlers.
- * Additionally, it stores a history of relayed messages.
+ * Stores recent messages and forwards new ones to subscribed handlers.
  */
 public abstract class MessageRelay {
 
@@ -18,14 +17,13 @@ public abstract class MessageRelay {
     protected MessageRelay(int capacity) {
         this.history = new MessageBuffer<>(capacity);
     }
-    
+
     public abstract void attach();
-    
+
     public void detach() {
         handlers.clear();
     }
-    
-    
+
     public void add(MinecraftMessageInfo message) {
         history.add(message);
         handlers.forEach(handler -> handler.accept(message));
