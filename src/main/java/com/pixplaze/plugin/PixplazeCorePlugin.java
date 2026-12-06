@@ -17,12 +17,15 @@ import com.pixplaze.webapi.PixplazeCommand;
 import com.pixplaze.webapi.PixplazeConnection;
 import com.pixplaze.webapi.PlayerAuthorizationListener;
 import io.javalin.Javalin;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.logging.Level;
 
+/// Manages the Bukkit plugin lifecycle and cleans up its services on disable or startup failure.
 public final class PixplazeCorePlugin extends JavaPlugin {
 
     private ConsoleRelay consoleRelay;
@@ -40,8 +43,22 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         try {
             Thread.sleep(4000);
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         }
+        try {
+            startResources();
+        } catch (RuntimeException | Error failure) {
+            try {
+                stopResources();
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private void startResources() {
         var config = PixplazeConfig.load(this);
         serverStateSnapshot = new ServerStateSnapshot(this);
         var serverHostResolver = ServerHostResolver.create(this);
@@ -64,22 +81,61 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         pixplazeConnection.ifPresent(connection -> startPixplazeConnection(connection, config.authorization()));
     }
 
-    /// Отключает источники сообщений и HTTP, затем останавливает связь с Pixplaze.
     @Override
     public void onDisable() {
-        getServer().getScheduler().cancelTasks(this);
         try {
-            Optional.ofNullable(consoleRelay).ifPresent(ConsoleRelay::detach);
-            Optional.ofNullable(chatRelay).ifPresent(BukkitChatRelay::detach);
-            Optional.ofNullable(exchangeServer).ifPresent(ExchangeServer::stop);
+            stopResources();
+        } catch (RuntimeException failure) {
+            getLogger().log(Level.WARNING, "Failed to clean up Pixplaze resources", failure);
+        }
+    }
+
+    private void stopResources() {
+        var failures = new IllegalStateException("Pixplaze resource cleanup failed");
+        try {
+            stopResource(failures, "Bukkit tasks", () -> getServer().getScheduler().cancelTasks(this));
+            stopResource(failures, "HTTP server",
+                    () -> Optional.ofNullable(exchangeServer).ifPresent(ExchangeServer::stop));
+            stopResource(failures, "console relay",
+                    () -> Optional.ofNullable(consoleRelay).ifPresent(ConsoleRelay::detach));
+            stopResource(failures, "chat relay",
+                    () -> Optional.ofNullable(chatRelay).ifPresent(BukkitChatRelay::detach));
+            stopResource(failures, "Bukkit listeners", () -> HandlerList.unregisterAll(this));
+            stopResource(failures, "Pixplaze command", this::unbindPixplazeCommand);
+            stopResource(failures, "Pixplaze connection",
+                    () -> pixplazeConnection.ifPresent(PixplazeConnection::stop));
+            stopResource(failures, "server state snapshot",
+                    () -> Optional.ofNullable(serverStateSnapshot).ifPresent(ServerStateSnapshot::stop));
         } finally {
-            Optional.ofNullable(serverStateSnapshot).ifPresent(ServerStateSnapshot::stop);
-            pixplazeConnection.ifPresent(PixplazeConnection::stop);
             consoleRelay = null;
             chatRelay = null;
             exchangeServer = null;
             serverStateSnapshot = null;
             pixplazeConnection = Optional.empty();
+        }
+        if (failures.getSuppressed().length > 0) {
+            throw failures;
+        }
+    }
+
+    private static void stopResource(IllegalStateException failures, String resource, Runnable stop) {
+        try {
+            stop.run();
+        } catch (RuntimeException | LinkageError failure) {
+            failures.addSuppressed(new IllegalStateException("Failed to clean up " + resource, failure));
+        }
+    }
+
+    private void unbindPixplazeCommand() {
+        final var command = getCommand("pixplaze");
+        if (command == null) {
+            return;
+        }
+        if (command.getExecutor() instanceof PixplazeCommand) {
+            command.setExecutor(null);
+        }
+        if (command.getTabCompleter() instanceof PixplazeCommand) {
+            command.setTabCompleter(null);
         }
     }
 

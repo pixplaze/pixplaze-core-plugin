@@ -11,6 +11,7 @@ import io.javalin.apibuilder.ApiBuilder;
 import java.time.Duration;
 import java.util.function.Consumer;
 
+/// Hosts the plugin's REST and WebSocket endpoints and manages their startup and shutdown.
 public class JavalinExchangeServer implements ExchangeServer<Javalin> {
 
     /// Сколько кадров может ждать отправки одному websocket-клиенту. Больше — клиент не успевает
@@ -93,25 +94,28 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
         isStarted = true;
     }
 
-    /// {@code javalin.stop()} синхронный: внутри он зовёт {@code Server.stop()} Jetty,
-    /// который дожидается остановки своих потоков и закрытия соединений. Отдельное
-    /// ожидание не нужно — прежний вариант (фоновый поток со {@code Thread.sleep(1000)})
-    /// ничего не ждал и от ошибки `zip file closed` не спасал.
+    /// {@code javalin.stop()} синхронно останавливает Jetty и закрывает оставшиеся соединения.
     @Override
     public void stop() {
-        if (javalin == null) return;
-
-        console.stop();
-        chat.stop();
-        javalin.stop();
-
-        plugin.getLogger().warning("Waiting for API server to stop...");
-
+        var failures = new IllegalStateException("HTTP server cleanup failed");
+        stopController(failures, "console", console::stop);
+        stopController(failures, "chat", chat::stop);
         try {
+            javalin.stop();
             isStarted = false;
-            javalin.jettyServer().threadPool().join();
-        } catch (InterruptedException e) {
-            plugin.getLogger().warning(e.getMessage());
+        } catch (RuntimeException | LinkageError failure) {
+            failures.addSuppressed(new IllegalStateException("Failed to stop Jetty", failure));
+        }
+        if (failures.getSuppressed().length > 0) {
+            throw failures;
+        }
+    }
+
+    private static void stopController(IllegalStateException failures, String path, Runnable stop) {
+        try {
+            stop.run();
+        } catch (RuntimeException | LinkageError failure) {
+            failures.addSuppressed(new IllegalStateException("Failed to stop WebSocket controller /" + path, failure));
         }
     }
 

@@ -28,8 +28,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Connection of the server to Pixplaze: registration through the device flow, the server token pair
- * and the heartbeat.
+ * Manages server registration, token renewal, and heartbeats for the Pixplaze web API.
  *
  * <p>All network calls and all access to the credentials run on one thread ({@link #executor}): the
  * refresh token is single-use, so two refreshes at once would revoke the whole chain. The new pair is
@@ -201,16 +200,31 @@ public final class PixplazeConnection implements KeySource {
 
     /// Stops the heartbeat, the pending device flow and the network thread.
     public void stop() {
-        Optional.ofNullable(heartbeatTask).ifPresent(BukkitTask::cancel);
-        Optional.ofNullable(pendingAuthorization).ifPresent(future -> future.cancel(true));
-        players.stop();
-        executor.shutdownNow();
-        try {
-            if (!executor.awaitTermination(1500, TimeUnit.MILLISECONDS)) {
-                Bukkit.getLogger().warning("[PixplazeCorePlugin] Пул потоков хартбита не успел закрыться вовремя!");
+        var failures = new IllegalStateException("Pixplaze connection cleanup failed");
+        for (Runnable cancel : List.<Runnable>of(
+                () -> Optional.ofNullable(heartbeatTask).ifPresent(BukkitTask::cancel),
+                () -> Optional.ofNullable(pendingAuthorization).ifPresent(future -> future.cancel(true)),
+                players::stop)) {
+            try {
+                cancel.run();
+            } catch (RuntimeException | LinkageError failure) {
+                failures.addSuppressed(failure);
             }
-        } catch (InterruptedException e) {
+        }
+
+        try {
+            executor.shutdownNow();
+            if (!executor.awaitTermination(1500, TimeUnit.MILLISECONDS)) {
+                failures.addSuppressed(new IllegalStateException("Pixplaze network executor did not stop within 1500 ms"));
+            }
+        } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
+            failures.addSuppressed(failure);
+        } catch (RuntimeException | LinkageError failure) {
+            failures.addSuppressed(failure);
+        }
+        if (failures.getSuppressed().length > 0) {
+            throw failures;
         }
     }
 
