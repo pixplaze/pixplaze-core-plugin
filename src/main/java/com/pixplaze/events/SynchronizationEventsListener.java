@@ -33,7 +33,7 @@ public class SynchronizationEventsListener implements Listener {
                 serverId.get(),
                 player.getName(),
                 player.getUniqueId(),
-                new MinecraftPlayerListInfo(onlinePlayers, maxPlayers)
+                new MinecraftPlayerListInfo(maxPlayers, onlinePlayers)
         );
 
         pixplazeWebApi.synchronize(playerPresence);
@@ -54,7 +54,7 @@ public class SynchronizationEventsListener implements Listener {
                 serverId.get(),
                 player.getName(),
                 player.getUniqueId(),
-                new MinecraftPlayerListInfo(onlinePlayers, maxPlayers)
+                new MinecraftPlayerListInfo(maxPlayers, onlinePlayers)
         );
 
         pixplazeWebApi.synchronize(playerPresence);

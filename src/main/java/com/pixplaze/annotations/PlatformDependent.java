@@ -11,9 +11,9 @@ import java.lang.annotation.Target;
  * Code marked with this annotation is a temporary solution
  * and should be rewritten to be platform-independent.
  */
-@Target({ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER})
+@Target({ElementType.TYPE, ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER})
 @Retention(RetentionPolicy.SOURCE)
-public @interface PlatformDependant {
+public @interface PlatformDependent {
     Platform value();
     enum Platform {
         BUKKIT,

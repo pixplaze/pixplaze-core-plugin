@@ -1,5 +1,6 @@
 package com.pixplaze.webapi;
 
+import com.pixplaze.annotations.PlatformDependent;
 import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.ComponentBuilder;
@@ -7,6 +8,7 @@ import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.entity.Player;
 
 /// Clickable links to confirm a device authorization in Pixplaze (sign-in of a player, connection of the server).
+@PlatformDependent(PlatformDependent.Platform.BUKKIT)
 final class ConfirmationLinks {
 
     private ConfirmationLinks() {
