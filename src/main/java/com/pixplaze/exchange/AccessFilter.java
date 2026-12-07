@@ -1,19 +1,11 @@
 package com.pixplaze.exchange;
 
-import com.pixplaze.auth.InvalidTokenException;
-import com.pixplaze.auth.PluginAccess;
-import com.pixplaze.auth.PluginTokenVerifier;
-import com.pixplaze.auth.VerifiedToken;
-import com.pixplaze.auth.VerifierNotReadyException;
-import io.javalin.http.Context;
-import io.javalin.http.ForbiddenResponse;
-import io.javalin.http.HandlerType;
-import io.javalin.http.ServiceUnavailableResponse;
-import io.javalin.http.UnauthorizedResponse;
+import com.pixplaze.auth.*;
+import io.javalin.http.*;
+import org.slf4j.Logger;
 
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.logging.Logger;
 
 /**
  * Every REST route of the plugin requires a token, there are no public ones (п. 28 of the authorization
@@ -44,16 +36,22 @@ public final class AccessFilter {
         try {
             token = verifier.verify(header != null && header.startsWith(BEARER) ? header.substring(BEARER.length()) : null);
         } catch (VerifierNotReadyException e) {
-            logger.fine(() -> "REST %s %s rejected with 503: %s".formatted(context.method(), context.path(), e.getMessage()));
+            logger.info("REST {} {} rejected with 503: {}", context.method(), context.path(), e.getMessage());
             throw new ServiceUnavailableResponse();
         } catch (InvalidTokenException e) {
-            logger.fine(() -> "REST %s %s rejected with 401: %s".formatted(context.method(), context.path(), e.getMessage()));
+            logger.info("REST {} {} rejected with 401: {}", context.method(), context.path(), e.getMessage());
             throw new UnauthorizedResponse();
         }
 
         if (!ruleFor(context.path()).test(token)) {
-            logger.fine(() -> "REST %s %s rejected with 403: roles %s from %s, subject %s".formatted(context.method(), context.path(),
-                    token.authority().roles(), token.authority().source(), token.subject()));
+            logger.info(
+                    "REST {} {} rejected with 403: roles {} from {}, subject {}",
+                    context.method(),
+                    context.path(),
+                    token.authority().roles(),
+                    token.authority().source(),
+                    token.subject()
+            );
             throw new ForbiddenResponse();
         }
     }

@@ -4,6 +4,7 @@ import com.pixplaze.api.host.resolver.ServerHostResolver;
 import com.pixplaze.api.state.ServerStateSnapshot;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
+import com.pixplaze.events.SynchronizationEventsListener;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.message.ChatBuffer;
@@ -77,10 +78,11 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         initServerStateSnapshot();
         // До HTTP-сервера: его маршруты проверяют токены по ключам и id сервера из подключения
         initPixplazeConnection();
-        initHttpServer();
+        initHttpServerRuntime();
         initServerHostResolver();
         // После резолвера хоста: регистрации нужен публичный адрес сервера
         Optional.ofNullable(pixplazeConnection).ifPresent(this::startPixplazeConnection);
+        getServer().getPluginManager().registerEvents(new SynchronizationEventsListener(pixplazeConnection.api()), this);
     }
 
     /// Порядок важен: сначала отцепляемся от log4j и событий Bukkit (они живут дольше плагина),

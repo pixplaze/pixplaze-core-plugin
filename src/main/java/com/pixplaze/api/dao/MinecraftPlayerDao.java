@@ -15,11 +15,9 @@ import java.util.function.Predicate;
 
 public class MinecraftPlayerDao {
 
-    private final PixplazeCorePlugin plugin;
     private final Server server;
 
     public MinecraftPlayerDao(PixplazeCorePlugin plugin) {
-        this.plugin = plugin;
         this.server = plugin.getServer();
     }
 
