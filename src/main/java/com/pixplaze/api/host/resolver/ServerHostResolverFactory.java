@@ -17,7 +17,7 @@ import com.pixplaze.util.ServerUtils;
 /// forwarding автоопределение хост не найдёт, и {@code public.host} придётся задать вручную.
 public final class ServerHostResolverFactory {
 
-    static final String CONFIG_PATH = PixplazeConfig.API_HOST;
+    static final String CONFIG_PATH = PixplazeConfig.ADDRESSES_HOST;
 
     private ServerHostResolverFactory() {
     }

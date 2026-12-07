@@ -9,6 +9,7 @@ import com.pixplaze.api.state.ServerStateSnapshot;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.di.PluginDependencyInjector;
+import com.pixplaze.events.SynchronizationEventsListener;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.message.ConsoleRelay;
@@ -67,18 +68,20 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         );
         consoleRelay = injector.getInstance(ConsoleRelay.class);
         chatRelay = injector.getInstance(BukkitChatRelay.class);
-        pixplazeConnection = injector.getInstance(Key.get(new TypeLiteral<Optional<PixplazeConnection>>() {}));
+        pixplazeConnection = injector.getInstance(Key.get(new TypeLiteral<>() {}));
         var tokenVerifier = injector.getInstance(PluginTokenVerifier.class);
         pixplazeConnection.ifPresent(connection -> connection.onConnected(tokenVerifier::reloadKeys));
-        exchangeServer = injector.getInstance(
-                Key.get(new TypeLiteral<ExchangeServer<Javalin>>() {})
-        );
+        exchangeServer = injector.getInstance(Key.get(new TypeLiteral<>() {}));
 
         serverStateSnapshot.start();
         consoleRelay.attach();
         chatRelay.attach();
         exchangeServer.start();
         pixplazeConnection.ifPresent(connection -> startPixplazeConnection(connection, config.authorization()));
+
+        final var synchronizationEventsListener = injector.getInstance(SynchronizationEventsListener.class);
+
+        getServer().getPluginManager().registerEvents(synchronizationEventsListener, this);
     }
 
     @Override

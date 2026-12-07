@@ -2,6 +2,7 @@ package com.pixplaze.config;
 
 import com.pixplaze.api.exception.PixplazeStartupException;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.util.Durations;
 import com.pixplaze.util.ServerUtils;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -12,18 +13,19 @@ import java.util.List;
 
 public record PixplazeConfig(
         Gateway gateway,
-        Api api,
+        Addresses addresses,
         Http http,
+        Synchronization synchronization,
         Authorization authorization
 ) {
     public static final String GATEWAY = "pixplaze.gateway";
-    public static final String API_HOST = "api.host";
-    public static final String API_MAP = "api.map";
-    public static final String API_API = "api.api";
+    public static final String ADDRESSES_HOST = "addresses.host";
+    public static final String ADDRESSES_MAP = "addresses.map";
+    public static final String ADDRESSES_API = "addresses.api";
     public static final String HTTP_IP = "http.ip";
     public static final String HTTP_PORT = "http.port";
     public static final String AUTHORIZATION_ENABLED = "authorization.enabled";
-    public static final String AUTHORIZATION_TIMEOUT_MINUTES = "authorization.timeout-minutes";
+    public static final String AUTHORIZATION_TIMEOUT_MINUTES = "authorization.timeout";
     public static final String AUTHORIZATION_AUTO_LOGIN = "authorization.auto-login";
 
     public record Gateway(String path) {
@@ -32,15 +34,15 @@ public record PixplazeConfig(
         }
     }
 
-    public record Api(String host, String map, String api) {
-        public static Api load(PixplazeCorePlugin plugin) {
+    public record Addresses(String host, String map, String api) {
+        public static Addresses load(PixplazeCorePlugin plugin) {
             final var config = plugin.getConfig();
 
-            final var host = config.getString(API_HOST);
-            final var map = config.getString(API_MAP);
-            final var api = config.getString(API_API);
+            final var host = config.getString(ADDRESSES_HOST);
+            final var map = config.getString(ADDRESSES_MAP);
+            final var api = config.getString(ADDRESSES_API);
 
-            return new Api(
+            return new Addresses(
                     host,
                     map,
                     api
@@ -61,6 +63,48 @@ public record PixplazeConfig(
         }
     }
 
+    public record Synchronization(Events events, Heartbeat heartbeat) {
+        public record Events(Duration throttle) {
+            public final static String PATH_EVENTS_THROTTLE = "synchronization.events.throttle";
+        }
+
+        public record Heartbeat(Inclusion inclusion, Duration interval) {
+            final static String PATH_INTERVAL = "synchronization.heartbeat.interval";
+
+            public record Inclusion(boolean serverIcon, boolean playerIcon) {
+                final static String PATH_SERVER_ICON = "synchronization.heartbeat.inclusion.serverIcon";
+                final static String PATH_PLAYER_ICON = "synchronization.heartbeat.inclusion.playerIcon";
+
+                public static Inclusion load(PixplazeCorePlugin plugin) {
+                    final var config = plugin.getConfig();
+                    final var includeServerIcon = config.getBoolean(Inclusion.PATH_SERVER_ICON, true);
+                    final var includePlayerIcon = config.getBoolean(Inclusion.PATH_PLAYER_ICON, true);
+
+                    return new Inclusion(includeServerIcon, includePlayerIcon);
+                }
+            }
+
+            public static Heartbeat load(PixplazeCorePlugin plugin) {
+                final var config = plugin.getConfig();
+                final var intervalString = config.getString(Heartbeat.PATH_INTERVAL, "1m");
+
+                return new Heartbeat(
+                        Inclusion.load(plugin),
+                        Durations.max(Durations.parse(intervalString), Duration.ofMinutes(1))
+                );
+            }
+        }
+
+        public static Synchronization load(PixplazeCorePlugin plugin) {
+            final var config = plugin.getConfig();
+            final var eventThrottleString = config.getString(Events.PATH_EVENTS_THROTTLE, "500ms");
+
+            var eventThrottleDuration = Durations.max(Durations.parse(eventThrottleString), Duration.ofMillis(500));
+
+            return new Synchronization(new Events(eventThrottleDuration), Heartbeat.load(plugin));
+        }
+    }
+
     public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin) {
         public static Authorization load(PixplazeCorePlugin plugin) {
             final var licensed = ServerUtils.isLicensed(plugin.getServer());
@@ -77,10 +121,10 @@ public record PixplazeConfig(
                 );
             }
 
-            final var minutes = Math.max(config.getLong(AUTHORIZATION_TIMEOUT_MINUTES, 5), 0);
+            final var timeout = config.getString(AUTHORIZATION_TIMEOUT_MINUTES, "0s");
             final var autoLogin = config.getBoolean(AUTHORIZATION_AUTO_LOGIN, true);
 
-            return new Authorization(enabled, licensed, Duration.ofMinutes(minutes), autoLogin);
+            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin);
         }
     }
 
@@ -93,8 +137,9 @@ public record PixplazeConfig(
 
         return new PixplazeConfig(
                 Gateway.load(plugin),
-                Api.load(plugin),
+                Addresses.load(plugin),
                 Http.load(plugin),
+                Synchronization.load(plugin),
                 Authorization.load(plugin)
         );
     }

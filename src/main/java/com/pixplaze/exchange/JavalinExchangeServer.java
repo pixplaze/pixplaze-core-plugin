@@ -7,7 +7,11 @@ import com.pixplaze.api.websocket.ConsoleWebSocketController;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.time.Duration;
 import java.util.function.Consumer;
 
@@ -22,6 +26,7 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
 
     private final PixplazeCorePlugin plugin;
 
+    private final Logger logger;
     private final Javalin javalin;
     private final String host;
     private final int port;
@@ -38,8 +43,11 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
             ConsoleWebSocketController console,
             ChatWebSocketController chat,
             String host,
-            int port) {
+            int port,
+            Logger logger
+            ) {
         this.plugin = plugin;
+        this.logger = logger;
         this.host = host;
         this.port = port;
         this.console = console;
@@ -50,8 +58,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
     private Javalin initializeJavalin(AccessFilter accessFilter, PlayerController players, ServerController serverController) {
         return Javalin.create(config -> {
             config.startup.showJavalinBanner = false;
-//            config.startup.startupWatcherEnabled = false;
             config.startup.showOldJavalinVersionWarning = false;
+
             config.jetty.modifyServer(server -> {
                 server.setStopTimeout(100L);
             });
@@ -81,13 +89,48 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
         });
     }
 
+    private void wrapSystemErr(Runnable runnable) {
+        PrintStream originalErr = System.err;
+        try {
+            // Подменяем System.err на наш кастомный логгер плагина
+            System.setErr(new PrintStream(new OutputStream() {
+                private final StringBuilder stringBuilder = new StringBuilder();
+                private boolean isInsideJavalinBanner = false;
+                @Override
+                public void write(int b) {
+                    if (b == '\n') {
+                        String line = stringBuilder.toString().trim();
+                        if (line.contains("#########################################################################")) {
+                            // Переключаем состояние: если были вне баннера — входим в него (и наоборот)
+                            isInsideJavalinBanner = !isInsideJavalinBanner;
+                            return; // Сами решетки не выводим
+                        }
+                        if (isInsideJavalinBanner) {
+                            return;
+                        }
+                        if (!line.isEmpty()) {
+                            logger.error("[Javalin/Jetty] {}", line);
+                        }
+                        stringBuilder.setLength(0);
+                    } else if (b != '\r') {
+                        stringBuilder.append((char) b);
+                    }
+                }
+            }));
+            // Создаем Javalin — теперь все его ошибки инициализации логгера уйдут в наш фильтр
+            runnable.run();
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
     /// Ошибка старта (порт занят, неверный адрес) не глотается: {@code onEnable} падает честно,
     /// а не оставляет плагин включённым без API и с пустым логом.
     @Override
     public void start() {
         if (isStarted) return;
         if (host == null) {
-            javalin.start(port);
+            wrapSystemErr(() -> javalin.start(port));
         } else {
             javalin.start(host, port);
         }

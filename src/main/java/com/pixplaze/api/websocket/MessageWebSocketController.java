@@ -13,6 +13,7 @@ import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.exchange.JavalinGsonWrapper;
 import com.pixplaze.message.MessageRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.util.concurrent.DaemonThreadFactory;
 import io.javalin.apibuilder.ApiBuilder;
 import io.javalin.json.JsonMapper;
 import io.javalin.websocket.*;
@@ -34,7 +35,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     /// Application-specific close codes in the RFC 6455 range.
     static final int CLOSE_UNAUTHORIZED = 4401;
     static final int CLOSE_FORBIDDEN = 4403;
-    static final int CLOSE_TRY_AGAIN_LATER = WsCloseStatus.TRY_AGAIN_LATER.getCode();
+    static final int CLOSE_TRY_AGAIN_LATER = 1013;
     private static final Duration AUTH_TIMEOUT = Duration.ofSeconds(5);
     private static final String AUTH_TYPE = "AUTH";
 
@@ -62,11 +63,7 @@ public abstract class MessageWebSocketController implements ExchangeController<J
         this.path = path;
         this.buffer = buffer;
         this.verifier = verifier;
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            final var thread = new Thread(runnable, "Pixplaze WS " + path + " deadlines");
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory("pixplaze-daemon-pool", "ws"));
         this.buffer.addHandler(this::broadcast);
     }
 
