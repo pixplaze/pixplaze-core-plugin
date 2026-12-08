@@ -3,6 +3,7 @@ package com.pixplaze.message;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.api.ext.data.message.MinecraftMessageInfo.Type;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.plugin.proxy.WebChatPlayerProxy;
 import com.pixplaze.util.ChatFormatter;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -65,12 +66,20 @@ public class BukkitChatRelay extends MessageRelay implements Listener {
 
         final var player = event.getPlayer();
         final var displayName = player.getDisplayName();
+        final var formattedMessage = String.format(event.getFormat(), displayName, event.getMessage());
+
+        if (WebChatPlayerProxy.isProxied(player)) {
+            event.getRecipients().forEach(rec -> rec.sendMessage(player.getUniqueId(), formattedMessage));
+            Bukkit.getConsoleSender().sendMessage(formattedMessage);
+        }
+
         add(new MinecraftMessageInfo(
                 Type.CHAT,
                 displayName,
                 player.getUniqueId(),
                 ChatFormatter.format(event.getFormat(), displayName, event.getMessage(), plugin.getLogger()),
-                System.currentTimeMillis()));
+                System.currentTimeMillis()
+        ));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

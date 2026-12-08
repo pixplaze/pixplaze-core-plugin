@@ -238,13 +238,25 @@ public abstract class MessageWebSocketController implements ExchangeController<J
     }
 
     /// Schedules work on the server's main thread while the plugin is enabled.
-    protected void runOnMainThread(Runnable task) {
+    protected void executeSync(Runnable task) {
         // Выключающийся плагин задачу не поставит: планировщик бросит исключение в поток Jetty
         if (!plugin.isEnabled()) {
             return;
         }
         try {
             Bukkit.getScheduler().runTask(plugin, task);
+        } catch (IllegalPluginAccessException e) {
+            // Плагин выключили между проверкой и постановкой задачи
+        }
+    }
+
+    protected void executeAsync(Runnable task) {
+        // Выключающийся плагин задачу не поставит: планировщик бросит исключение в поток Jetty
+        if (!plugin.isEnabled()) {
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, task);
         } catch (IllegalPluginAccessException e) {
             // Плагин выключили между проверкой и постановкой задачи
         }

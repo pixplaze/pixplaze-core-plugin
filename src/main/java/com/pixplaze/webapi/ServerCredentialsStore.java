@@ -31,7 +31,7 @@ public final class ServerCredentialsStore {
             return Optional.empty();
         }
         try {
-            final var serverCredentials = WebApiHttp.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), ServerCredentials.class);
+            final var serverCredentials = PixplazeHttpClient.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), ServerCredentials.class);
             this.serverCredentials = serverCredentials;
             return Optional.ofNullable(serverCredentials);
         } catch (IOException | JsonParseException e) {
@@ -41,7 +41,7 @@ public final class ServerCredentialsStore {
 
     void save(ServerCredentials serverCredentials) {
         this.serverCredentials = serverCredentials;
-        AtomicFiles.write(file, WebApiHttp.json.toJson(serverCredentials));
+        AtomicFiles.write(file, PixplazeHttpClient.json.toJson(serverCredentials));
     }
 
     boolean isRegistered() {

@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 /// {@link PixplazeWebApi} over HTTP. Every call is blocking: never call it from the server main thread.
 public final class HttpPixplazeWebApi implements PixplazeWebApi {
     private final Logger logger;
-    private final WebApiHttp http;
+    private final PixplazeHttpClient http;
     private final DeviceAuthorization authorization;
     private final ServerCredentialsStore serverCredentialsStore;
     final SynchronizationEventBatcher<SynchronizationEvent> batcher;
@@ -33,12 +33,11 @@ public final class HttpPixplazeWebApi implements PixplazeWebApi {
     ) {
         this.logger = logger;
         this.serverCredentialsStore = serverCredentialsStore;
-        this.http = new WebApiHttp(config.gateway().path());
+        this.http = new PixplazeHttpClient(config.gateway().path());
         this.batcher = new SynchronizationEventBatcher<>(
                 config.synchronization().events().throttle(),
-                this::sendEvent,
-                throwable -> logger.warn(throwable.getMessage()),
-                logger
+                this::sendEvents,
+                throwable -> logger.warn(throwable.getMessage())
         );
         final var server = new HttpDeviceAuthorizationClient<MinecraftServerAuthorizationDetails, VerifiableAuthorizationTokenInfo>(
                 http,
@@ -78,7 +77,7 @@ public final class HttpPixplazeWebApi implements PixplazeWebApi {
         return http.postJson("/servers/heartbeat", accessToken, heartbeat, MinecraftServerHeartbeatResponse.class);
     }
 
-    private void sendEvent(Collection<SynchronizationEvent> synchronizationEventBatch) {
+    public void sendEvents(Collection<SynchronizationEvent> synchronizationEventBatch) {
         final var credentials = serverCredentialsStore.get();
         if (credentials.isEmpty()) {
             logger.warn("Failed to synchronize event: the server is not authorized");
@@ -87,7 +86,8 @@ public final class HttpPixplazeWebApi implements PixplazeWebApi {
         logger.warn(
                 "Sending events: {}",
                 synchronizationEventBatch.stream()
-                        .map(SynchronizationEvent::toString)
+                        .map(SynchronizationEvent::type)
+                        .map(SynchronizationEvent.Type::name)
                         .collect(Collectors.joining(", "))
         );
         http.putJson("/servers/synchronize", credentials.get().accessToken(), synchronizationEventBatch);

@@ -8,7 +8,6 @@ import com.pixplaze.plugin.PixplazeCorePlugin;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
 import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -45,7 +44,7 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
             String host,
             int port,
             Logger logger
-            ) {
+    ) {
         this.plugin = plugin;
         this.logger = logger;
         this.host = host;

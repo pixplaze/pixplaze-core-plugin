@@ -3,16 +3,21 @@ package com.pixplaze.api.websocket;
 import com.google.inject.Inject;
 import com.pixplaze.api.dao.MinecraftPlayerDao;
 import com.pixplaze.api.dao.MinecraftServerDao;
-import com.pixplaze.api.ext.data.message.MinecraftMessageInfo;
 import com.pixplaze.auth.PluginAccessSolver;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.auth.VerifiedToken;
 import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.plugin.proxy.WebChatPlayerProxy;
 import io.javalin.websocket.WsMessageContext;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.slf4j.Logger;
 
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /// Чат ({@code /chat}): видимые всем сообщения чата и команды, доступные обычному игроку.
 ///
@@ -31,6 +36,7 @@ public class ChatWebSocketController extends MessageWebSocketController {
     private final MinecraftServerDao serverDao;
     private final MinecraftPlayerDao playerDao;
     private final BukkitChatRelay chatBuffer;
+    private final Logger logger;
 
     @Inject
     public ChatWebSocketController(
@@ -39,12 +45,15 @@ public class ChatWebSocketController extends MessageWebSocketController {
             MinecraftServerDao serverDao,
             MinecraftPlayerDao playerDao,
             BukkitChatRelay chatBuffer,
-            PluginTokenVerifier verifier) {
+            PluginTokenVerifier verifier,
+            Logger logger
+    ) {
         super(plugin, "/chat", chatBuffer, verifier);
         this.accessSolver = accessSolver;
         this.serverDao = serverDao;
         this.playerDao = playerDao;
         this.chatBuffer = chatBuffer;
+        this.logger = logger;
     }
 
     @Override
@@ -58,8 +67,9 @@ public class ChatWebSocketController extends MessageWebSocketController {
             reply(context, "Message is too long: %d characters, at most %d".formatted(text.length(), MAX_LENGTH));
             return;
         }
+
         if (!text.startsWith("/")) {
-            runOnMainThread(() -> sendWebMessage(token, text));
+            executeSync(() -> dispatchAsEvent(token, text));
             return;
         }
 
@@ -67,8 +77,8 @@ public class ChatWebSocketController extends MessageWebSocketController {
         final var label = label(command);
         switch (label) {
             // Личное сообщение в общий чат не попадает: BukkitChatRelay его не ловит
-            case "msg", "tell", "w", "me" -> runOnMainThread(() -> dispatchAsConsole(command));
-            case "list" -> runOnMainThread(() -> reply(context, onlinePlayers()));
+            case "msg", "tell", "w", "me" -> executeSync(() -> dispatchAsConsole(command));
+            case "list" -> executeSync(() -> reply(context, onlinePlayers()));
             case "help" -> reply(context, HELP);
             default -> reply(context, "Unknown command: /%s. Type /help".formatted(label));
         }
@@ -77,13 +87,25 @@ public class ChatWebSocketController extends MessageWebSocketController {
     /// Сообщение веб-клиента всем игрокам и в лог от имени игрока из токена. Не через
     /// {@code Bukkit.broadcastMessage}: его поймал бы {@link BukkitChatRelay} как {@code BROADCAST},
     /// а это сообщение — {@code WEB}. Вызывать только в главном потоке.
-    private void sendWebMessage(VerifiedToken token, String text) {
-        final var author = token.playerName() != null ? token.playerName() : token.subject();
-        final var line = "%s<%s> %s".formatted(WEB_PREFIX, author, text);
-        Bukkit.getOnlinePlayers().forEach(player -> player.sendMessage(line));
-        Bukkit.getConsoleSender().sendMessage(line);
-        chatBuffer.add(new MinecraftMessageInfo(MinecraftMessageInfo.Type.WEB, author,
-                token.playerUuid().orElse(null), text, System.currentTimeMillis()));
+    private void dispatchAsEvent(VerifiedToken token, String message) {
+        final var username = token.playerName();
+        final var uuid = token.playerUuid().orElseThrow(IllegalStateException::new);
+
+        final var webPlayer = WebChatPlayerProxy.create(uuid, username);
+        final Set<Player> recipients = new HashSet<>(Bukkit.getOnlinePlayers());
+
+        executeAsync(() -> {
+            final var webChatEvent = new AsyncPlayerChatEvent(
+                    true,
+                    webPlayer,
+                    message,
+                    recipients
+            );
+
+            webChatEvent.setFormat(WEB_PREFIX + webChatEvent.getFormat());
+
+            Bukkit.getPluginManager().callEvent(webChatEvent);
+        });
     }
 
     /// Ответ на {@code /list}. Вызывать только в главном потоке.

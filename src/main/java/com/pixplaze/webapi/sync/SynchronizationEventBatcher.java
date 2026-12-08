@@ -2,7 +2,6 @@ package com.pixplaze.webapi.sync;
 
 import com.pixplaze.api.ext.data.sync.event.SynchronizationEvent;
 import com.pixplaze.util.concurrent.DaemonThreadFactory;
-import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.util.*;
@@ -22,8 +21,8 @@ public final class SynchronizationEventBatcher<V extends SynchronizationEvent> i
     private final Duration throttle;
     private final Sender<V> sender;
     private final Consumer<? super Throwable> errorHandler;
-    private final Logger logger;
 
+    private final Duration shutdownDuration = Duration.ofSeconds(1);
     private final ScheduledExecutorService scheduler;
     private ScheduledFuture<?> flushTask;
 
@@ -34,13 +33,11 @@ public final class SynchronizationEventBatcher<V extends SynchronizationEvent> i
     public SynchronizationEventBatcher(
             Duration throttle,
             Sender<V> sender,
-            Consumer<? super Throwable> errorHandler,
-            Logger logger
+            Consumer<? super Throwable> errorHandler
     ) {
         this.throttle = Objects.requireNonNull(throttle, "throttle");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.errorHandler = Objects.requireNonNull(errorHandler, "errorHandler");
-        this.logger = logger;
 
         this.scheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory("pixplaze-daemon-pool", "sync-event-batcher"));
     }
@@ -60,9 +57,8 @@ public final class SynchronizationEventBatcher<V extends SynchronizationEvent> i
                 value.identity(),
                 "Event identity must not be null"
         );
-        logger.info("!!! Got synchronization event");
+
         if (events.remove(identity) == null) {
-            logger.info("!!! Putted synchronization event");
             events.put(identity, value);
         }
 
@@ -102,16 +98,14 @@ public final class SynchronizationEventBatcher<V extends SynchronizationEvent> i
      * Выполняется исключительно в потоке scheduler.
      */
     private synchronized void flush() {
-        LinkedHashMap<Object, V> batch = drain();
+        final var batch = drain();
 
         if (batch.isEmpty()) {
-            logger.info("!!! Empty synchronization batch");
             return;
         }
 
 
         try {
-            logger.info("!!! Sending synchronization events");
             sender.send(List.copyOf(batch.values()));
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
@@ -153,22 +147,30 @@ public final class SynchronizationEventBatcher<V extends SynchronizationEvent> i
 
         scheduler.execute(this::flush);
         scheduler.shutdown();
+        awaitTermination(shutdownDuration);
     }
 
     /**
      * Ожидает завершения текущей и финальной отправки.
      * Вызывать после close().
      */
-    public boolean awaitTermination(Duration timeout) throws InterruptedException {
+    @SuppressWarnings("UnusedReturnValue")
+    public boolean awaitTermination(Duration timeout) {
         Objects.requireNonNull(timeout, "timeout");
 
         if (timeout.isNegative()) {
             throw new IllegalArgumentException("timeout must not be negative");
         }
 
-        return scheduler.awaitTermination(
-                timeout.toNanos(),
-                TimeUnit.NANOSECONDS
-        );
+        try {
+            return scheduler.awaitTermination(
+                    timeout.toNanos(),
+                    TimeUnit.NANOSECONDS
+            );
+        } catch (InterruptedException e) {
+            scheduler.shutdownNow();
+        }
+
+        return false;
     }
 }

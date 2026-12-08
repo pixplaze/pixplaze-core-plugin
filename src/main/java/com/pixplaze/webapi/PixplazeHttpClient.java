@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 ///
 /// OAuth endpoints answer in snake_case, so {@link #oauthJson} is used only for them; request bodies,
 /// `authorization_details` and other responses are camelCase ({@link #json}).
-final class WebApiHttp {
+final class PixplazeHttpClient {
 
     static final Gson json = new Gson();
     static final Gson oauthJson = new GsonBuilder()
@@ -34,7 +34,7 @@ final class WebApiHttp {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final String baseUrl;
 
-    WebApiHttp(String baseUrl) {
+    PixplazeHttpClient(String baseUrl) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     }
 

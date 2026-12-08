@@ -34,6 +34,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private ExchangeServer<Javalin> exchangeServer;
     private ServerStateSnapshot serverStateSnapshot;
     private Optional<PixplazeConnection> pixplazeConnection = Optional.empty();
+    private Injector injector;
 
     public PixplazeCorePlugin() {
         super();
@@ -63,7 +64,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         var config = PixplazeConfig.load(this);
         serverStateSnapshot = new ServerStateSnapshot(this);
         var serverHostResolver = ServerHostResolver.create(this);
-        Injector injector = Guice.createInjector(
+        injector = Guice.createInjector(
                 new PluginDependencyInjector(this, config, serverStateSnapshot, serverHostResolver)
         );
         consoleRelay = injector.getInstance(ConsoleRelay.class);
@@ -87,6 +88,8 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         try {
+            injector.getInstance(SynchronizationEventsListener.class)
+                    .onShutdown();
             stopResources();
         } catch (RuntimeException failure) {
             getLogger().log(Level.WARNING, "Failed to clean up Pixplaze resources", failure);
@@ -115,6 +118,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
             exchangeServer = null;
             serverStateSnapshot = null;
             pixplazeConnection = Optional.empty();
+            injector = null;
         }
         if (failures.getSuppressed().length > 0) {
             throw failures;

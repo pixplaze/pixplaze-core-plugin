@@ -1,6 +1,7 @@
 package com.pixplaze.webapi;
 
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.plugin.proxy.WebChatPlayerProxy;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -64,7 +65,6 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private final Map<String, UUID> authorizedNames = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> kicks = new ConcurrentHashMap<>();
     private final PermanentTitleSender permanentTitleSender;
-    private boolean untrustedIpWarned;
 
     public AuthorizationGate(
             PixplazeCorePlugin plugin,
@@ -321,7 +321,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncPlayerChatEvent event) {
-        if (cancelIfFrozen(event.getPlayer(), event)) {
+        if (isFrozen(event.getPlayer()) && !WebChatPlayerProxy.isProxied(event.getPlayer())) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze first: /pixplaze login");
         }
@@ -329,7 +329,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onCommand(PlayerCommandPreprocessEvent event) {
-        if (cancelIfFrozen(event.getPlayer(), event)) {
+        if (isFrozen(event.getPlayer())) {
             final var command = event.getMessage().split(" ", 2)[0].toLowerCase(Locale.ROOT);
             if (!command.equals(LOGIN_COMMAND)) {
                 event.setCancelled(true);

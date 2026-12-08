@@ -25,14 +25,14 @@ final class PlayerRecordStore {
             return Optional.empty();
         }
         try {
-            return Optional.ofNullable(WebApiHttp.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), PlayerRecord.class));
+            return Optional.ofNullable(PixplazeHttpClient.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), PlayerRecord.class));
         } catch (IOException | JsonParseException e) {
             throw new IllegalStateException("Cannot read " + file + ": " + e.getMessage(), e);
         }
     }
 
     void save(PlayerRecord record) {
-        AtomicFiles.write(fileOf(record.id()), WebApiHttp.json.toJson(record));
+        AtomicFiles.write(fileOf(record.id()), PixplazeHttpClient.json.toJson(record));
     }
 
     private Path fileOf(UUID id) {
