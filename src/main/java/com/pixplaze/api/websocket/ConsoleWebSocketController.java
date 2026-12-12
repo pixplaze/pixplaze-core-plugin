@@ -36,6 +36,6 @@ public class ConsoleWebSocketController extends MessageWebSocketController {
         if (command.isEmpty()) {
             return;
         }
-        runOnMainThread(() -> dispatchAsConsole(command));
+        executeSync(() -> dispatchAsConsole(command));
     }
 }

@@ -12,20 +12,22 @@ import com.pixplaze.api.ext.data.server.MinecraftServerInfo;
 import com.pixplaze.auth.KeySource;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.plugin.PixplazeCorePlugin;
-import org.bukkit.Bukkit;
+import com.pixplaze.util.concurrent.DaemonThreadFactory;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.event.EventConstants;
+import org.slf4j.event.Level;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * Manages server registration, token renewal, and heartbeats for the Pixplaze web API.
@@ -55,11 +57,10 @@ public final class PixplazeConnection implements KeySource {
     private final Logger logger;
     private final HttpPixplazeWebApi api;
     private final ServerCredentialsStore serverCredentialsStore;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
-        final var thread = new Thread(runnable, "Pixplaze web-api");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(new DaemonThreadFactory(
+            "pixplaze-daemon-pool",
+            "server-connection"
+    ));
 
     private final PlayerAuthorization players;
     private BukkitTask heartbeatTask;
@@ -79,22 +80,23 @@ public final class PixplazeConnection implements KeySource {
 
     private record ServerLink(String url, String userCode) {
     }
-    /// MOTD whose codes were already tried: a new attempt only after the admin changes it
-    private String triedMotd;
     /// Hash of the last player list web-api accepted (2xx); {@code null} after start — the list goes in full.
     private String deliveredPlayersHash;
 
     public PixplazeConnection(
             PixplazeCorePlugin plugin,
             MinecraftServerDao serverDao,
-            String webApiUrl,
-            PixplazeConfig.Authorization authorization) {
+            ServerCredentialsStore serverCredentialsStore,
+            HttpPixplazeWebApi api,
+            PixplazeConfig config,
+            Logger logger
+    ) {
         this.plugin = plugin;
         this.serverDao = serverDao;
-        this.logger = plugin.getLogger();
-        this.api = new HttpPixplazeWebApi(webApiUrl);
-        this.serverCredentialsStore = new ServerCredentialsStore(plugin.getDataFolder().toPath().resolve("credentials.json"));
-        this.players = new PlayerAuthorization(plugin, api, executor, this::serverId, authorization);
+        this.logger = logger;
+        this.serverCredentialsStore = serverCredentialsStore;
+        this.api = api;
+        this.players = new PlayerAuthorization(plugin, api, executor, this::serverId, config.authorization());
     }
 
     /// Sign-in of players: shares the network thread, so player and server refreshes never overlap.
@@ -158,7 +160,6 @@ public final class PixplazeConnection implements KeySource {
                 }
             } else {
                 gaveUp = false;
-                triedMotd = null;
                 reply.accept("Connecting the server to Pixplaze...");
                 ensureAuthorization();
             }
@@ -167,9 +168,9 @@ public final class PixplazeConnection implements KeySource {
 
     /// Outcome of the server connection: to the console and to operators online — they can act on it in game.
     private void report(Level level, String message) {
-        logger.log(level, message);
-        final var color = level.intValue() >= Level.WARNING.intValue() ? ChatColor.YELLOW : ChatColor.GRAY;
+        final var color = level.toInt() >= EventConstants.WARN_INT ? ChatColor.YELLOW : ChatColor.GRAY;
         sendMessageToOperators(player -> player.sendMessage(color + "[Pixplaze] " + message));
+        logger.atLevel(level).log(message);
     }
 
     private void sendMessageToOperators(Consumer<Player> action) {
@@ -242,7 +243,7 @@ public final class PixplazeConnection implements KeySource {
         try {
             sendHeartbeat(heartbeat);
         } catch (WebApiException e) {
-            logger.warning("Heartbeat failed: " + e.getMessage());
+            logger.warn("Heartbeat failed: {}", e.getMessage());
         }
     }
 
@@ -294,7 +295,7 @@ public final class PixplazeConnection implements KeySource {
             saveServerCredentials(new ServerCredentials(credentials.minecraftServerId(), tokens.accessToken(), tokens.refreshToken()));
             return true;
         } catch (OAuthException e) {
-            logger.warning("Refresh token rejected by Pixplaze (" + e.getMessage() + "): the server must be authorized again");
+            logger.warn("Refresh token rejected by Pixplaze ({}): the server must be authorized again", e.getMessage());
             saveServerCredentials(credentials.withoutTokens());
             return false;
         }
@@ -314,36 +315,27 @@ public final class PixplazeConnection implements KeySource {
 
         final var serverId = serverCredentialsStore.isRegistered() ? credentials.minecraftServerId() : null;
 
+        if (!serverCredentialsStore.isRegistered()) {
+            report(
+                    Level.WARN,
+                    "This server is not registered in pixplaze yet. " +
+                    "Create a server bid and verify server ownership " +
+                    "by pasting the bid code into your server MOTD"
+            );
+        }
+
         try {
-            final var authorizationDetailsCandidates = buildAuthorizationDetailsCandidates(serverInfo);
-
-            if (authorizationDetailsCandidates.isEmpty()) {
-                report(
-                        Level.WARNING,
-                        "No Pixplaze bid code in the server MOTD: put the code of your bid into motd in " +
-                        "server.properties and restart the server (the code can be removed after registration), or run " +
-                        "/pixplaze connect after changing the MOTD by a plugin"
-                );
-            }
-
-            final var pending = startAuthorization(authorizationDetailsCandidates);
+            final var pending = startAuthorization(serverInfo);
             // The codes of this MOTD got an answer: the next attempt waits for another MOTD (network errors retry)
-            triedMotd = serverInfo.motd();
             if (pending == null) {
-                report(
-                        Level.WARNING,
-                        "No registration codes found in server MOTD (code from bid): " +
-                        "check the code in the application, fix the MOTD and restart the server");
                 return;
             }
             final var response = pending.response();
             final var link = new ServerLink(ConfirmationLinks.clickable(response.verificationUriComplete()), response.userCode());
             serverLink = link;
-            logger.info(
-                    "Confirm the server in Pixplaze: " + link.url() + " " +
-                    "(code " + link.userCode() + ", valid " + response.expiresIn() + " s)"
-            );
+            logger.info("Confirm the server in Pixplaze: {} (code {}, valid {} s)", link.url(), link.userCode(), response.expiresIn());
             sendMessageToOperators(player -> ConfirmationLinks.send(player, "Confirm the server in Pixplaze", link.url(), link.userCode()));
+
             pendingAuthorization = pending.await(executor);
             pendingAuthorization.whenComplete((tokens, error) -> {
                 serverLink = null;
@@ -352,19 +344,19 @@ public final class PixplazeConnection implements KeySource {
         } catch (OAuthException e) {
             if (e.error() == OAuthError.SERVER_ERROR) {
                 report(
-                        Level.WARNING,
+                        Level.WARN,
                         "Pixplaze failed to start the server authorization, retrying in a minute: " + e.getMessage()
                 );
                 return;
             }
             gaveUp = true;
             report(
-                    Level.SEVERE,
+                    Level.ERROR,
                     "Pixplaze rejected the server authorization request: " + e.getMessage() + ". " +
                     "Fix it and run /pixplaze connect"
             );
         } catch (WebApiException e) {
-            logger.warning("Cannot start the server authorization: " + e.getMessage());
+            logger.warn("Cannot start the server authorization: {}", e.getMessage());
         }
     }
 
@@ -372,59 +364,36 @@ public final class PixplazeConnection implements KeySource {
         return serverDao.getServerInfo(true);
     }
 
-    private List<MinecraftServerAuthorizationDetails> buildAuthorizationDetailsCandidates(MinecraftServerInfo serverInfo) {
-        if (serverCredentialsStore.isRegistered()) {
-            return buildAuthorizationDetails(serverInfo);
-        } else {
-            return buildRegistrationDetails(serverInfo);
-        }
-    }
-
-    /// Builds several [MinecraftServerAuthorizationDetails] candidates for case if this server is not registered yet
-    /// @return list of [MinecraftServerAuthorizationDetails] candidates
-    /// with different server bid codes required in registration process
-    private List<MinecraftServerAuthorizationDetails> buildRegistrationDetails(
-            MinecraftServerInfo serverInfo
-    ) {
-        final var codes = InviteCodes.candidates(serverInfo.motd());
-        final var isMotdTried = Objects.equals(triedMotd, serverInfo.motd());
-
-        if (codes.isEmpty()) {
-            triedMotd = serverInfo.motd();
-            return List.of();
-        }
-
-        if (!isMotdTried) {
-            return List.of();
-        }
-
-        return codes.stream()
-                .map(code -> MinecraftServerAuthorizationDetails.registration(code, serverInfo))
-                .toList();
-    }
-
-    /// Builds a single [MinecraftServerAuthorizationDetails] candidate with assigned server ID.
-    /// @return a singleton [MinecraftServerAuthorizationDetails] list
-    private List<MinecraftServerAuthorizationDetails> buildAuthorizationDetails(
-            MinecraftServerInfo serverInfo
-    ) {
-        final var serverWithIdInfo = serverInfo.withId(credentials.minecraftServerId());
-        return List.of(MinecraftServerAuthorizationDetails.authorization(serverWithIdInfo));
-    }
-
     /// Starts the device flow with the first details web-api accepts: the MOTD may hold words that only look like
     /// a code. {@code null} — every candidate was rejected as a wrong code.
     private PendingAuthorization<VerifiableAuthorizationTokenInfo> startAuthorization(
-            List<MinecraftServerAuthorizationDetails> authorizationDetailsCandidates
+            MinecraftServerInfo serverInfo
     ) {
-        for (final var details : authorizationDetailsCandidates) {
+        final var candidates = new ArrayList<MinecraftServerAuthorizationDetails>();
+
+        if (serverCredentialsStore.isRegistered()) {
+            candidates.add(MinecraftServerAuthorizationDetails.authorization(serverInfo.withId(credentials.minecraftServerId())));
+        }
+
+        // pending registration automatic approve by MOTD
+        InviteCodes.candidates(serverInfo.motd()).forEach(code -> candidates.add(
+                MinecraftServerAuthorizationDetails.registration(code, serverInfo)
+        ));
+
+        // pending registration manual approve by admin
+        candidates.add(MinecraftServerAuthorizationDetails.registration(serverInfo));
+
+        for (final var details : candidates) {
             try {
                 return api.authorization().server().authorize(details);
             } catch (OAuthException e) {
                 // A wrong code is access_denied; anything else (or re-authorization) is not about the code — stop
                 if (e.error() != OAuthError.ACCESS_DENIED || details.inviteCode() == null) {
+                    report(Level.ERROR, details.stage().name() + ": " + e.getMessage());
                     throw e;
                 }
+
+                report(Level.WARN, details.stage().name() + ": " + e.getMessage());
             }
         }
         return null;
@@ -445,17 +414,20 @@ public final class PixplazeConnection implements KeySource {
         }
         if (cause instanceof OAuthException oauth && oauth.error() == OAuthError.ACCESS_DENIED) {
             gaveUp = true;
-            report(Level.SEVERE, "Pixplaze denied the server authorization. The first registration is confirmed by the owner"
+            report(Level.ERROR, "Pixplaze denied the server authorization. The first registration is confirmed by the owner"
                     + " of the bid, re-authorization by the owner or an operator; run /pixplaze connect to get a new link");
         } else if (cause instanceof OAuthException oauth && oauth.error() == OAuthError.EXPIRED_TOKEN) {
             gaveUp = true;
-            report(Level.WARNING, "The authorization link expired before it was confirmed: run /pixplaze connect to get a new one");
+            report(Level.WARN, "The authorization link expired before it was confirmed: run /pixplaze connect to get a new one");
         } else {
-            // A failure of web-api or the network, not a decision: the next tick tries again with the same MOTD codes
-            triedMotd = null;
-            logger.log(Level.WARNING, "Server authorization failed: " + cause.getMessage(), cause);
+            logger.warn("Server authorization failed: {}", cause.getMessage(), cause);
             sendMessageToOperators(player -> player.sendMessage(ChatColor.YELLOW + "[Pixplaze] Server authorization failed, retrying in a minute"));
         }
+    }
+
+    private void saveServerCredentials(ServerCredentials next) {
+        serverCredentialsStore.save(next);
+        credentials = next;
     }
 
     private void loadCredentials() {
@@ -467,18 +439,13 @@ public final class PixplazeConnection implements KeySource {
         } catch (IllegalStateException e) {
             gaveUp = true;
             isCredentialsBroken = true;
-            logger.severe(e.getMessage() + ": fix or delete the file and restart the server");
+            logger.error("{}: fix or delete the file and restart the server", e.getMessage());
         }
     }
 
     /// Off the network thread: the callback may wait for {@link #fetchJwks()}, which runs on it.
     private void notifyConnected() {
         CompletableFuture.runAsync(onConnected);
-    }
-
-    private void saveServerCredentials(ServerCredentials next) {
-        serverCredentialsStore.save(next);
-        credentials = next;
     }
 
     private <T> T callOnMainThread(Callable<T> call) {
@@ -488,7 +455,7 @@ public final class PixplazeConnection implements KeySource {
             Thread.currentThread().interrupt();
             return null;
         } catch (ExecutionException e) {
-            logger.log(Level.WARNING, "Cannot read the server state: " + e.getCause().getMessage(), e.getCause());
+            logger.error("Cannot read the server state: {}", e.getCause().getMessage(), e.getCause());
             return null;
         }
     }

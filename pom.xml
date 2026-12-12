@@ -31,6 +31,14 @@
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.2.0</version>
+                <configuration>
+                    <outputDirectory>${env.PIXPLAZE_PLUGIN_DIR}</outputDirectory>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.5</version>
             </plugin>
@@ -40,42 +48,16 @@
                 <version>3.5.1</version>
 
                 <configuration>
-                    <!-- Сразу кладем готовый JAR с библиотеками в папку плагинов сервера -->
-                    <outputFile>${env.PIXPLAZE_PLUGIN_DIR}/${project.build.finalName}.jar</outputFile>
-                    <minimizeJar>true</minimizeJar>
-                    <filters>
-                        <!-- jjwt находит реализацию по имени класса: minimizeJar её не видит и вырезал бы -->
-                        <filter>
-                            <artifact>io.jsonwebtoken:*</artifact>
-                            <includes>
-                                <include>**</include>
-                            </includes>
-                        </filter>
-                        <!-- Guice использует рефлексию и CGLIB/ASM: защищаем от удаления при minimizeJar -->
-                        <filter>
-                            <artifact>com.google.inject:*</artifact>
-                            <includes>
-                                <include>**</include>
-                            </includes>
-                        </filter>
-                        <filter>
-                            <artifact>jakarta.inject:*</artifact>
-                            <includes>
-                                <include>**</include>
-                            </includes>
-                        </filter>
-                        <filter>
-                            <artifact>aopalliance:*</artifact>
-                            <includes>
-                                <include>**</include>
-                            </includes>
-                        </filter>
-                    </filters>
                     <relocations>
                         <!-- Своя копия jjwt не конфликтует с jjwt других плагинов -->
                         <relocation>
                             <pattern>io.jsonwebtoken</pattern>
                             <shadedPattern>com.pixplaze.libs.jjwt</shadedPattern>
+                        </relocation>
+                        <!-- SLF4J: Изолируем API и мост jul (slf4j-jdk14) внутри плагина -->
+                        <relocation>
+                            <pattern>org.slf4j</pattern>
+                            <shadedPattern>com.pixplaze.libs.org.slf4j</shadedPattern>
                         </relocation>
                         <!-- Переносим пакеты Guice и его зависимости -->
                         <relocation>
@@ -91,6 +73,7 @@
                             <shadedPattern>com.pixplaze.libs.aopalliance</shadedPattern>
                         </relocation>
                     </relocations>
+
                     <transformers>
                         <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                     </transformers>
@@ -106,7 +89,6 @@
                 </executions>
             </plugin>
         </plugins>
-
     </build>
 
     <repositories>
@@ -117,28 +99,19 @@
     </repositories>
 
     <dependencies>
-        <dependency>
-            <groupId>org.spigotmc</groupId>
-            <artifactId>spigot-api</artifactId>
-            <version>${spigot.version}</version>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.logging.log4j</groupId>
-            <artifactId>log4j-core</artifactId>
-            <version>2.17.2</version>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.javalin</groupId>
-            <artifactId>javalin</artifactId>
-            <version>7.2.4</version>
-        </dependency>
+        <!-- CORE -->
         <dependency>
             <groupId>com.pixplaze.api</groupId>
             <artifactId>pixplaze-ext-api</artifactId>
-            <version>1.0.3</version>
+            <version>1.0.4</version>
         </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>2.0.16</version>
+            <scope>compile</scope>
+        </dependency>
+        <!-- Проверка JWT (ES256, JWKS): подпись не пишем сами -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
@@ -148,6 +121,11 @@
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-impl</artifactId>
             <version>0.12.6</version>
+        </dependency>
+        <dependency>
+            <groupId>io.javalin</groupId>
+            <artifactId>javalin</artifactId>
+            <version>7.2.4</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -160,6 +138,26 @@
             <artifactId>guice</artifactId>
             <version>7.0.0</version>
             <scope>compile</scope>
+        </dependency>
+
+        <!-- Bukkit -->
+        <dependency>
+            <groupId>org.spigotmc</groupId>
+            <artifactId>spigot-api</artifactId>
+            <version>${spigot.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency> <!-- To get chat and console buffers history only! -->
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <version>2.17.2</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency> <!-- Bridge for Bukkit logging (without Paper) -->
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-jdk14</artifactId>
+            <version>2.0.16</version>
+            <scope>runtime</scope>
         </dependency>
 
     </dependencies>

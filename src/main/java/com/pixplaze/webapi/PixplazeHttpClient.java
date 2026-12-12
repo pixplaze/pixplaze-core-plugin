@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 ///
 /// OAuth endpoints answer in snake_case, so {@link #oauthJson} is used only for them; request bodies,
 /// `authorization_details` and other responses are camelCase ({@link #json}).
-final class WebApiHttp {
+final class PixplazeHttpClient {
 
     static final Gson json = new Gson();
     static final Gson oauthJson = new GsonBuilder()
@@ -34,7 +34,7 @@ final class WebApiHttp {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final String baseUrl;
 
-    WebApiHttp(String baseUrl) {
+    PixplazeHttpClient(String baseUrl) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     }
 
@@ -74,6 +74,21 @@ final class WebApiHttp {
             throw new WebApiException(response.statusCode(), response.body());
         }
         return response.body() == null || response.body().isBlank() ? null : json.fromJson(response.body(), responseType);
+    }
+
+    void putJson(String path, String accessToken, Object body) {
+        final var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                .timeout(TIMEOUT)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer " + accessToken)
+                .PUT(HttpRequest.BodyPublishers.ofString(json.toJson(body)))
+                .build();
+
+        final var response = send(request);
+        if (response.statusCode() / 100 != 2) {
+            throw new WebApiException(response.statusCode(), response.body());
+        }
     }
 
     /// GET with a Bearer token, raw response body.

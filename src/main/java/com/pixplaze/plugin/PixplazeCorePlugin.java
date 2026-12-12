@@ -9,6 +9,7 @@ import com.pixplaze.api.state.ServerStateSnapshot;
 import com.pixplaze.auth.PluginTokenVerifier;
 import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.di.PluginDependencyInjector;
+import com.pixplaze.events.SynchronizationEventsListener;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.message.ConsoleRelay;
@@ -33,6 +34,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private ExchangeServer<Javalin> exchangeServer;
     private ServerStateSnapshot serverStateSnapshot;
     private Optional<PixplazeConnection> pixplazeConnection = Optional.empty();
+    private Injector injector;
 
     public PixplazeCorePlugin() {
         super();
@@ -62,28 +64,32 @@ public final class PixplazeCorePlugin extends JavaPlugin {
         var config = PixplazeConfig.load(this);
         serverStateSnapshot = new ServerStateSnapshot(this);
         var serverHostResolver = ServerHostResolver.create(this);
-        Injector injector = Guice.createInjector(
+        injector = Guice.createInjector(
                 new PluginDependencyInjector(this, config, serverStateSnapshot, serverHostResolver)
         );
         consoleRelay = injector.getInstance(ConsoleRelay.class);
         chatRelay = injector.getInstance(BukkitChatRelay.class);
-        pixplazeConnection = injector.getInstance(Key.get(new TypeLiteral<Optional<PixplazeConnection>>() {}));
+        pixplazeConnection = injector.getInstance(Key.get(new TypeLiteral<>() {}));
         var tokenVerifier = injector.getInstance(PluginTokenVerifier.class);
         pixplazeConnection.ifPresent(connection -> connection.onConnected(tokenVerifier::reloadKeys));
-        exchangeServer = injector.getInstance(
-                Key.get(new TypeLiteral<ExchangeServer<Javalin>>() {})
-        );
+        exchangeServer = injector.getInstance(Key.get(new TypeLiteral<>() {}));
 
         serverStateSnapshot.start();
         consoleRelay.attach();
         chatRelay.attach();
         exchangeServer.start();
         pixplazeConnection.ifPresent(connection -> startPixplazeConnection(connection, config.authorization()));
+
+        final var synchronizationEventsListener = injector.getInstance(SynchronizationEventsListener.class);
+
+        getServer().getPluginManager().registerEvents(synchronizationEventsListener, this);
     }
 
     @Override
     public void onDisable() {
         try {
+            injector.getInstance(SynchronizationEventsListener.class)
+                    .onShutdown();
             stopResources();
         } catch (RuntimeException failure) {
             getLogger().log(Level.WARNING, "Failed to clean up Pixplaze resources", failure);
@@ -112,6 +118,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
             exchangeServer = null;
             serverStateSnapshot = null;
             pixplazeConnection = Optional.empty();
+            injector = null;
         }
         if (failures.getSuppressed().length > 0) {
             throw failures;

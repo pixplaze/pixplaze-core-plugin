@@ -9,13 +9,21 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /// File with {@link ServerCredentials}, written atomically ({@link AtomicFiles}).
-final class ServerCredentialsStore {
+public final class ServerCredentialsStore {
 
     private final Path file;
     private volatile ServerCredentials serverCredentials;
 
-    ServerCredentialsStore(Path file) {
+    public ServerCredentialsStore(Path file) {
         this.file = file;
+    }
+
+    Optional<ServerCredentials> get() {
+        if (serverCredentials == null) {
+            return load();
+        }
+
+        return Optional.ofNullable(serverCredentials);
     }
 
     Optional<ServerCredentials> load() {
@@ -23,7 +31,7 @@ final class ServerCredentialsStore {
             return Optional.empty();
         }
         try {
-            final var serverCredentials = WebApiHttp.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), ServerCredentials.class);
+            final var serverCredentials = PixplazeHttpClient.json.fromJson(Files.readString(file, StandardCharsets.UTF_8), ServerCredentials.class);
             this.serverCredentials = serverCredentials;
             return Optional.ofNullable(serverCredentials);
         } catch (IOException | JsonParseException e) {
@@ -33,7 +41,7 @@ final class ServerCredentialsStore {
 
     void save(ServerCredentials serverCredentials) {
         this.serverCredentials = serverCredentials;
-        AtomicFiles.write(file, WebApiHttp.json.toJson(serverCredentials));
+        AtomicFiles.write(file, PixplazeHttpClient.json.toJson(serverCredentials));
     }
 
     boolean isRegistered() {

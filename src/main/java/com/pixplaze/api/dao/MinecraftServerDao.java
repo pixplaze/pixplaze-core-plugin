@@ -49,7 +49,7 @@ public class MinecraftServerDao implements MinecraftServerApi {
     private final PlayerSnapshots playerSnapshots;
     private final ServerStateSnapshot serverStateSnapshot;
     private final ServerHostResolver serverHostResolver;
-    private final PixplazeConfig.Api apiConfig;
+    private final PixplazeConfig.Addresses apiConfig;
     private final PixplazeConfig.Http httpConfig;
 
     @Inject
@@ -62,7 +62,7 @@ public class MinecraftServerDao implements MinecraftServerApi {
             MinecraftPluginDao pluginDao,
             ServerStateSnapshot serverStateSnapshot,
             ServerHostResolver serverHostResolver,
-            PixplazeConfig.Api apiConfig,
+            PixplazeConfig.Addresses apiConfig,
             PixplazeConfig.Http httpConfig) {
         this.logger = logger;
         this.server = server;

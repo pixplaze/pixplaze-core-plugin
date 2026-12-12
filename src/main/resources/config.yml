@@ -5,7 +5,7 @@ pixplaze:
   gateway: https://api.pixplaze.net
 
 # Как сервер видят снаружи. Заполнять, только если сервер за NAT или прокси и Pixplaze подсказал это сделать
-api:
+addresses:
   # Игровой адрес (mc.server.net:50010). Пусто — адрес из заявки и из входов игроков
   host: ""
   # Адрес веб-карты (mc.server.net:50011). Пусто — карты нет
@@ -19,15 +19,21 @@ http:
   ip: auto
   port: 25566
 
+synchronization:
+  events:
+    throttle: 10 seconds # Чем меньше значение - тем меньше задержка отправки событий
+  heartbeat:
+    interval: 1 minute
+    include:
+      server-icon: true
+      player-icon: false
+
 # Обязательный вход в Pixplaze: пока игрок не подтвердит вход, он не может двигаться, ломать блоки и писать в чат
 authorization:
   # На сервере без проверки аккаунтов Mojang (offline-mode или за прокси) всегда true
   enabled: false
-  # Сколько минут игрок может оставаться без входа, потом кик; 0 — без кика
-  timeout-minutes: 5
+  # Сколько игрок может оставаться без входа, потом кик; 0 — без кика
+  timeout: 5 minutes
   # Сразу начинать вход, когда игрок без входа заходит на сервер: ссылка для подтверждения приходит в чат.
   # false — игрок вводит /pixplaze login сам
   auto-login: true
-
-cors:
-  "localhost"

@@ -17,11 +17,11 @@ final class HttpDeviceAuthorizationClient<D extends AuthorizationDetails, T exte
 
     private static final String DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
-    private final WebApiHttp http;
+    private final PixplazeHttpClient http;
     private final String scope;
     private final Class<T> tokenType;
 
-    HttpDeviceAuthorizationClient(WebApiHttp http, String scope, Class<T> tokenType) {
+    HttpDeviceAuthorizationClient(PixplazeHttpClient http, String scope, Class<T> tokenType) {
         this.http = http;
         this.scope = scope;
         this.tokenType = tokenType;
@@ -33,7 +33,7 @@ final class HttpDeviceAuthorizationClient<D extends AuthorizationDetails, T exte
         final var form = new LinkedHashMap<String, String>();
         form.put("client_id", clientId);
         form.put("scope", scope);
-        form.put("authorization_details", WebApiHttp.json.toJson(details));
+        form.put("authorization_details", PixplazeHttpClient.json.toJson(details));
         final var response = http.postForm("/auth/oauth/authorize", form, DeviceAuthorizationResponse.class);
         return new Pending(clientId, response);
     }
