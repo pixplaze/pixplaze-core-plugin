@@ -25,7 +25,7 @@ public record PixplazeConfig(
     public static final String HTTP_IP = "http.ip";
     public static final String HTTP_PORT = "http.port";
     public static final String AUTHORIZATION_ENABLED = "authorization.enabled";
-    public static final String AUTHORIZATION_TIMEOUT_MINUTES = "authorization.timeout";
+    public static final String AUTHORIZATION_TIMEOUT = "authorization.timeout";
     public static final String AUTHORIZATION_AUTO_LOGIN = "authorization.auto-login";
 
     public record Gateway(String path) {
@@ -121,7 +121,7 @@ public record PixplazeConfig(
                 );
             }
 
-            final var timeout = config.getString(AUTHORIZATION_TIMEOUT_MINUTES, "0s");
+            final var timeout = config.getString(AUTHORIZATION_TIMEOUT, "0s");
             final var autoLogin = config.getBoolean(AUTHORIZATION_AUTO_LOGIN, true);
 
             return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin);
