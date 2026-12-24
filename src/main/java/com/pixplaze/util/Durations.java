@@ -18,8 +18,6 @@ public final class Durations {
     }
 
     private static Duration parse(String value, String initial) {
-        // Для составных единиц разделяем по последнему числу,
-        // чтобы "30 sec" оставалось единым компонентом.
         Matcher matcher = PATTERN.matcher(value.trim());
 
         if (!matcher.find()) {
