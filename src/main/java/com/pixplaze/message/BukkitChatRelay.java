@@ -60,27 +60,32 @@ public class BukkitChatRelay extends MessageRelay implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChat(AsyncPlayerChatEvent event) {
-        if (!isForEveryone(event.getRecipients())) {
+        final var recipients = event.getRecipients();
+        if (!isForEveryone(recipients)) {
             return;
         }
 
         final var player = event.getPlayer();
-        final var displayName = player.getDisplayName();
-        final var formattedMessage = String.format(event.getFormat(), displayName, event.getMessage());
+        final var username = player.getDisplayName();
+        final var uuid = player.getUniqueId();
+        final var format = event.getFormat();
+        final var message = event.getMessage();
 
         if (WebChatPlayerProxy.isProxied(player)) {
-            event.getRecipients().forEach(rec -> rec.sendMessage(player.getUniqueId(), formattedMessage));
+            final var formattedMessage = String.format(format, username, message);
+            recipients.forEach(rec -> rec.sendMessage(uuid, formattedMessage));
             Bukkit.getConsoleSender().sendMessage(formattedMessage);
         }
 
         add(new MinecraftMessageInfo(
                 Type.CHAT,
-                displayName,
-                player.getUniqueId(),
-                ChatFormatter.format(event.getFormat(), displayName, event.getMessage(), plugin.getLogger()),
+                username,
+                uuid,
+                ChatFormatter.format(format, username, message, plugin.getLogger()),
                 System.currentTimeMillis()
         ));
     }
+
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
@@ -150,6 +155,7 @@ public class BukkitChatRelay extends MessageRelay implements Listener {
     }
 
     private static boolean isForEveryone(Collection<? extends CommandSender> recipients) {
-        return recipients.containsAll(Bukkit.getOnlinePlayers());
+        var online = Bukkit.getOnlinePlayers();
+        return recipients.size() >= online.size() && recipients.containsAll(online);
     }
 }
