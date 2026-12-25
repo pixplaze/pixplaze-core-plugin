@@ -5,6 +5,9 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/// Parses a duration string from configuration into a Duration: a number with a unit ("30s",
+/// "5 minutes"; common aliases like sec, minute, hours, days are accepted) or a compound value
+/// whose parts are summed ("1m30s"). Also provides max/min helpers for clamping.
 public final class Durations {
 
     private static final Pattern PATTERN = Pattern.compile("(-?\\d+)\\s*([a-zA-Z]+)\\s*$");
