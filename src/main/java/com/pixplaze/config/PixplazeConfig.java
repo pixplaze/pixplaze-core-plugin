@@ -27,6 +27,7 @@ public record PixplazeConfig(
     public static final String AUTHORIZATION_ENABLED = "authorization.enabled";
     public static final String AUTHORIZATION_TIMEOUT = "authorization.timeout";
     public static final String AUTHORIZATION_AUTO_LOGIN = "authorization.auto-login";
+    public static final String AUTHORIZATION_USE_NICKNAME_SPOOFING = "authorization.use-nickname-spoofing";
 
     public record Gateway(String path) {
         public static Gateway load(PixplazeCorePlugin plugin) {
@@ -105,7 +106,8 @@ public record PixplazeConfig(
         }
     }
 
-    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin) {
+    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin,
+                                boolean useNicknameSpoofing) {
         public static Authorization load(PixplazeCorePlugin plugin) {
             final var licensed = ServerUtils.isLicensed(plugin.getServer());
             final var config = plugin.getConfig();
@@ -123,8 +125,9 @@ public record PixplazeConfig(
 
             final var timeout = config.getString(AUTHORIZATION_TIMEOUT, "0s");
             final var autoLogin = config.getBoolean(AUTHORIZATION_AUTO_LOGIN, true);
+            final var useNicknameSpoofing = config.getBoolean(AUTHORIZATION_USE_NICKNAME_SPOOFING, true);
 
-            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin);
+            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin, useNicknameSpoofing);
         }
     }
 

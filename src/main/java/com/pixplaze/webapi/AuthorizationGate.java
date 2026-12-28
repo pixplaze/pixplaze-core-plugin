@@ -1,5 +1,6 @@
 package com.pixplaze.webapi;
 
+import com.pixplaze.api.nms.Nms;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.plugin.proxy.WebChatPlayerProxy;
 import org.bukkit.ChatColor;
@@ -19,7 +20,6 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
-import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -29,22 +29,19 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Mandatory Pixplaze sign-in (`authorization.enabled`, п. 33–37 of the authorization design): a player without
- * a valid token is frozen — no movement, blocks, interaction, inventory, damage either way, drops, pickups,
- * vehicles, teleports, chat or commands except {@code /pixplaze login} — and kicked after the timeout. With
- * {@code authorization.auto-login} the sign-in starts by itself on join (an operator on a server that is not
- * connected yet starts the server connection), otherwise the player types the command.
+ * Mandatory Pixplaze sign-in: a player without a valid token is frozen — no movement, blocks, interaction,
+ * inventory, damage, drops, pickups, teleports, chat or commands except {@code /pixplaze login} — and kicked
+ * after {@code authorization.timeout}. With {@code authorization.auto-login} the sign-in starts on join;
+ * everyone is frozen until the token check answers.
  *
- * <p>Everyone is frozen on join until the token check answers. A non-licensed server also checks the IP; when
- * the player's IP is not their own (a proxy without IP forwarding) every session needs a confirmation. A second
- * join with the nickname of an authorized player is refused, so nobody can kick the real one.
- *
- * <p>web-api unreachable: a licensed server lets everyone in; a non-licensed one keeps frozen those who need a
- * confirmation, players with stored tokens and the same IP play.
+ * <p>An unlicensed server also checks the IP (a proxy without IP forwarding confirms every session). While the
+ * web-api is down a licensed server lets everyone in; an unlicensed one keeps frozen those who need a
+ * confirmation, while stored-token players and the same IP play. A second join with an authorized nickname is refused.
  */
 public final class AuthorizationGate implements Listener, PlayerAuthorization.SignInEvents {
 
     private static final String LOGIN_COMMAND = "/pixplaze";
+    private static final String FROZEN_NAME_PREFIX = "Unlogined#";
     private static final Set<PlayerTeleportEvent.TeleportCause> PLAYER_TELEPORTS = Set.of(
             PlayerTeleportEvent.TeleportCause.ENDER_PEARL,
             PlayerTeleportEvent.TeleportCause.CHORUS_FRUIT,
@@ -59,10 +56,15 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private final boolean licensed;
     private final Duration timeout;
     private final boolean autoLogin;
+    private final boolean useNicknameSpoofing;
 
     private final Set<UUID> frozen = ConcurrentHashMap.newKeySet();
     /// Nicknames of authorized players online, lower case → UUID: read on the async pre-login thread
     private final Map<String, UUID> authorizedNames = new ConcurrentHashMap<>();
+    /// "Unlogined#N" names handed out at join, lower case: freed when the player signs in or leaves
+    private final Set<String> frozenNames = ConcurrentHashMap.newKeySet();
+    /// Guards the read-compute-add of the next free frozen name against concurrent joins
+    private final Object frozenNamesLock = new Object();
     private final Map<UUID, BukkitTask> kicks = new ConcurrentHashMap<>();
     private final PermanentTitleSender permanentTitleSender;
 
@@ -71,7 +73,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
             PixplazeConnection connection,
             boolean licensed,
             Duration timeout,
-            boolean autoLogin
+            boolean autoLogin,
+            boolean useNicknameSpoofing
     ) {
         this.plugin = plugin;
         this.connection = connection;
@@ -79,21 +82,48 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         this.licensed = licensed;
         this.timeout = timeout;
         this.autoLogin = autoLogin;
+        this.useNicknameSpoofing = useNicknameSpoofing;
         authorization.setEvents(this);
         permanentTitleSender = new PermanentTitleSender(plugin, this::freezeTick);
     }
 
+    /// Refuses the join when the nickname is already authorized and online.
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
-        if (event.getLoginResult() == AsyncPlayerPreLoginEvent.Result.ALLOWED &&
-                authorizedNames.containsKey(event.getName().toLowerCase(Locale.ROOT))) {
+        if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
+            return;
+        }
+        if (authorizedNames.containsKey(event.getName().toLowerCase(Locale.ROOT))) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, "This player is already on the server");
         }
     }
 
+    /// The smallest {@code Unlogined#N} not handed out or taken by an online player.
+    private String nextFrozenName() {
+        synchronized (frozenNamesLock) {
+            final var taken = new HashSet<>(frozenNames);
+            for (final var online : plugin.getServer().getOnlinePlayers()) {
+                taken.add(online.getName().toLowerCase(Locale.ROOT));
+            }
+            int n = 1;
+            while (taken.contains((FROZEN_NAME_PREFIX + n).toLowerCase(Locale.ROOT))) {
+                n++;
+            }
+            final var name = FROZEN_NAME_PREFIX + n;
+            frozenNames.add(name.toLowerCase(Locale.ROOT));
+            return name;
+        }
+    }
+
+    /// Freezes the player on join; with nickname spoofing on, first renames them to a free {@code Unlogined#N}
+    /// with a fresh session UUID, so duplicate nicknames coexist instead of kicking each other on an offline
+    /// server. Once the async token check answers, releases or asks for the sign-in.
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event) {
         final var player = event.getPlayer();
+        if (useNicknameSpoofing) {
+            renameToFrozen(player);
+        }
         freeze(player);
         authorization.onJoin(player, isAuthorized -> {
             if (!player.isOnline()) {
@@ -107,20 +137,34 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         });
     }
 
+    /// Renames the player in game to a free {@code Unlogined#N} with a fresh session UUID, so duplicate
+    /// nicknames coexist on an offline server; the original nickname is restored on sign-in.
+    private void renameToFrozen(Player player) {
+        final var originalNick = player.getName();
+        final var nickUuid = player.getUniqueId();
+        final var sessionUuid = UUID.randomUUID();
+        Nms.setPlayerIdentity(player, nextFrozenName(), sessionUuid);
+        authorization.registerIdentity(sessionUuid, nickUuid, originalNick);
+    }
+
+    /// Drops the player from the online bookkeeping and cancels the kick timer.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         final var player = event.getPlayer();
         frozen.remove(player.getUniqueId());
         cancelKick(player.getUniqueId());
+        frozenNames.remove(player.getName().toLowerCase(Locale.ROOT));
         authorizedNames.remove(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
         authorization.onQuit(player);
     }
 
+    /// Confirms the sign-in from the web-api and releases the player.
     @Override
     public void onSignedIn(UUID playerUuid) {
         Optional.ofNullable(plugin.getServer().getPlayer(playerUuid)).ifPresent(this::release);
     }
 
+    /// The web-api is down: a licensed server releases everyone; an unlicensed one keeps the player frozen.
     @Override
     public void onUnavailable(UUID playerUuid) {
         final var player = plugin.getServer().getPlayer(playerUuid);
@@ -128,7 +172,6 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
             return;
         }
         if (licensed) {
-            // The licensed server restricts nobody while Pixplaze is down
             release(player);
         } else {
             player.sendMessage(ChatColor.YELLOW + "Pixplaze is unavailable: you cannot play until the sign-in is confirmed. Try /pixplaze login later.");
@@ -136,6 +179,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         }
     }
 
+    /// Starts the sign-in flow (auto-login sends the confirmation link, otherwise points at the command)
+    /// and schedules the timeout kick.
     private void requireLogin(Player player) {
         if (autoLogin) {
             player.sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze to play on this server.");
@@ -157,10 +202,11 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
                 if (onlinePlayer != null && frozen.contains(playerUuid)) {
                     onlinePlayer.kickPlayer("Sign in to Pixplaze and join again");
                 }
-            }, timeout.toSeconds() * TICKS_PER_SECOND));
+            }, Math.max(1L, timeout.toMillis() * TICKS_PER_SECOND / 1000L)));
         }
     }
 
+    /// Marks the player frozen and applies the freeze: blind, no gravity, hover, permanent title.
     private void freeze(Player player) {
         frozen.add(player.getUniqueId());
         permanentTitleSender.start(player);
@@ -174,20 +220,28 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
                 false
         ));
 
-        player.setGravity(false); // Игрок зависает в воздухе, клиент больше не тянет его вниз
+        player.setGravity(false); // Hover in the air instead of falling
         player.setAllowFlight(true);
         player.setFlying(true);
     }
 
+    /// Keeps the frozen state fresh: re-sends the title, refills the air, clears the fire ticks.
     private void freezeTick(Player player) {
         AuthorizationTitles.sendUnauthorized(player);
-        player.setRemainingAir(player.getMaximumAir()); // Воздух всегда заполнен
-        player.setFireTicks(0); // Игрок визуально перестанет гореть
+        player.setRemainingAir(player.getMaximumAir()); // Keep the air full
+        player.setFireTicks(0); // Stop burning visually
     }
 
+    /// Unfreezes: cancels the kick, restores the original nickname (when it was spoofed), marks it authorized,
+    /// restores flight and gravity.
     private void release(Player player) {
         cancelKick(player.getUniqueId());
-        authorizedNames.put(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
+        final var originalNick = authorization.originalNickOf(player);
+        frozenNames.remove(player.getName().toLowerCase(Locale.ROOT));
+        if (useNicknameSpoofing) {
+            restoreName(player, originalNick);
+        }
+        authorizedNames.put(originalNick.toLowerCase(Locale.ROOT), player.getUniqueId());
         permanentTitleSender.stop(player);
         if (frozen.remove(player.getUniqueId())) {
             AuthorizationTitles.sendAuthorized(player);
@@ -198,10 +252,15 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.0F);
         player.removePotionEffect(PotionEffectType.BLINDNESS);
 
-        player.setFallDistance(0.0f); // Сбрасываем накопленную высоту падения
+        player.setFallDistance(0.0f); // Reset the accumulated fall distance
         player.setGravity(true);
         player.setAllowFlight(canFly);
         player.setFlying(canFly);
+    }
+
+    /// Renames the player back to the nickname they joined with, keeping the session UUID.
+    private void restoreName(Player player, String originalNick) {
+        Nms.setPlayerName(player, originalNick);
     }
 
     private void cancelKick(UUID playerUuuid) {
@@ -222,6 +281,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         return isFrozen;
     }
 
+    /// Freezes the movement: the position snaps back beyond the epsilon, the look stays free to rotate.
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onMove(PlayerMoveEvent event) {
         final Player player = event.getPlayer();
@@ -241,7 +301,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         double epsilon = 0.001;
 
         if (deltaX > epsilon || deltaY > epsilon || deltaZ > epsilon) {
-            // Игрок попытался сдвинуться дальше погрешности -> возвращаем назад
+            // Moved beyond the epsilon — snap back, keeping the new look
             final Location still = from.clone();
             still.setYaw(to.getYaw());
             still.setPitch(to.getPitch());
@@ -250,8 +310,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     }
 
 
-    /// Teleports the player causes (pearls, chorus, portals). Plugin teleports stay — e.g. to spawn on join;
-    /// commands are blocked anyway.
+    /// Cancels player-caused teleports (pearls, chorus, portals); plugin teleports stay.
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
         if (PLAYER_TELEPORTS.contains(event.getCause())) {
@@ -314,11 +373,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         cancelIfFrozen(event.getDamager(), event);
     }
 
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onVehicle(VehicleEnterEvent event) {
-        cancelIfFrozen(event.getEntered(), event);
-    }
-
+    /// Frozen players cannot chat, unless the web chat proxies them.
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncPlayerChatEvent event) {
         if (isFrozen(event.getPlayer()) && !WebChatPlayerProxy.isProxied(event.getPlayer())) {

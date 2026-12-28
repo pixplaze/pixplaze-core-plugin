@@ -21,17 +21,10 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
- * Sign-in of players to Pixplaze (п. 34, 38–42 of the authorization design): the device flow with a link
- * in chat, the player file with the token pair, and the token check on join.
- *
- * <p>Runs on the network thread of {@link PixplazeConnection}: refreshes of one player never overlap, and the
- * new pair is written before it is used. Bukkit API (player data, messages) is touched on the main thread.
- *
- * <p>On join an alive access token is enough; an expired one is refreshed. A rejected refresh (unlinked,
- * banned or deleted profile) drops the tokens from the file — that is how revocation reaches the plugin.
- * On a non-licensed server the nickname proves nothing, so the IP is checked too: another IP than the one
- * the sign-in was confirmed from requires a new confirmation (refresh would not help — the token lies on
- * this server and refreshes for anyone who joins with the nickname).
+ * Sign-in of players to Pixplaze: the device flow with a link in chat, the player file with the token
+ * pair, and the token check on join. Runs on the network thread of {@link PixplazeConnection}, the Bukkit
+ * API on the main thread. An expired token is refreshed, a rejected refresh drops the tokens (revocation);
+ * a non-licensed server also requires the IP the sign-in was confirmed from.
  */
 public final class PlayerAuthorization {
 
@@ -41,6 +34,10 @@ public final class PlayerAuthorization {
 
         /// web-api is unreachable: the flow could not start.
         void onUnavailable(UUID player);
+    }
+
+    /// The nick-derived record UUID and the original nickname of a player renamed at join.
+    private record Identity(UUID recordUuid, String originalNick) {
     }
 
     private static final long REFRESH_MARGIN_SECONDS = 60;
@@ -54,6 +51,8 @@ public final class PlayerAuthorization {
     private final PlayerRecordStore store;
     /// Device flows in progress: one per player
     private final Map<UUID, CompletableFuture<AuthorizationTokenInfo>> pending = new ConcurrentHashMap<>();
+    /// Identity of a player the gate renamed at join, by session UUID
+    private final Map<UUID, Identity> identities = new ConcurrentHashMap<>();
     private volatile SignInEvents events = new SignInEvents() {
         @Override
         public void onSignedIn(UUID player) {
@@ -79,14 +78,29 @@ public final class PlayerAuthorization {
         this.authorization = authorization;
     }
 
-    /// Receiver of device flow outcomes (the authorization gate freezes and releases players by them).
+    /// Sets the receiver of device flow outcomes.
     public void setEvents(SignInEvents events) {
         this.events = events;
     }
 
-    /// Main thread: the player joined — the file is created or updated, the token checked.
-    ///
-    /// @param result        receives the outcome on the main thread
+    /// Registers the identity of a player renamed at join.
+    public void registerIdentity(UUID sessionUuid, UUID recordUuid, String originalNick) {
+        identities.put(sessionUuid, new Identity(recordUuid, originalNick));
+    }
+
+    /// The nickname a player joined with.
+    public String originalNickOf(Player player) {
+        final var identity = identities.get(player.getUniqueId());
+        return identity != null ? identity.originalNick() : player.getName();
+    }
+
+    /// The UUID the player's record is keyed by.
+    private UUID recordUuidOf(UUID sessionUuid) {
+        final var identity = identities.get(sessionUuid);
+        return identity != null ? identity.recordUuid() : sessionUuid;
+    }
+
+    /// The player joined: the record is loaded or created and the token checked; the outcome arrives on the main thread.
     public void onJoin(Player player, Consumer<Boolean> result) {
         executeAsync(() -> {
             final var check = checkOnJoin(player);
@@ -94,13 +108,14 @@ public final class PlayerAuthorization {
         });
     }
 
-    /// Main thread: the player left — the device flow is no longer needed.
+    /// The player left: cancels the pending device flow and drops the identity.
     public void onQuit(Player player) {
         Optional.ofNullable(pending.remove(player.getUniqueId()))
                 .ifPresent(future -> future.cancel(true));
+        identities.remove(player.getUniqueId());
     }
 
-    /// Main thread: `/pixplaze login` — starts the device flow and sends the link to chat.
+    /// Starts the device flow for /pixplaze login and sends the link to chat.
     public void startLogin(Player player) {
         if (pending.containsKey(player.getUniqueId())) {
             message(player.getUniqueId(), ChatColor.YELLOW + "Sign-in is already in progress: open the link sent earlier.");
@@ -114,7 +129,7 @@ public final class PlayerAuthorization {
         final var details = MinecraftPlayerAuthorizationDetails.builder()
                 .minecraftServerId(server.get())
                 .uuid(player.getUniqueId())
-                .username(player.getName())
+                .username(originalNickOf(player))
                 .ipAddress(AddressResolver.ipOf(player))
                 .isOperator(player.isOp())
                 .build();
@@ -153,7 +168,7 @@ public final class PlayerAuthorization {
         final var playerUuid = details.uuid();
         pending.remove(playerUuid);
         if (error == null) {
-            final var record = loadOrCreate(playerUuid, details.username());
+            final var record = loadOrCreate(recordUuidOf(playerUuid), details.username());
             save(record.signedIn(details.ipAddress(), tokens.accessToken(), tokens.refreshToken()));
             logger.info(details.username() + " signed in to Pixplaze");
             message(playerUuid, ChatColor.GREEN + "You are signed in to Pixplaze.");
@@ -176,13 +191,15 @@ public final class PlayerAuthorization {
     }
 
     private boolean checkOnJoin(Player player) {
-        final var playerUuid = player.getUniqueId();
-        final var playerName = player.getName();
+        final var sessionUuid = player.getUniqueId();
+        final var identity = identities.get(sessionUuid);
+        final var recordUuid = identity != null ? identity.recordUuid() : sessionUuid;
+        final var playerName = identity != null ? identity.originalNick() : player.getName();
         final var playerIp = AddressResolver.ipOf(player);
         final var isUntrustedIp = AddressResolver.isUntrusted(plugin, player);
         final var shouldCheckIp = authorization.enabled() && !authorization.licensed();
 
-        var session = loadOrCreate(playerUuid, playerName);
+        var session = loadOrCreate(recordUuid, playerName);
 
         if (!playerName.equals(session.username())) {
             session = session.withUsername(playerName);
@@ -277,12 +294,12 @@ public final class PlayerAuthorization {
                 .ifPresent(player -> player.sendMessage(text)));
     }
 
-    /// Execute on async thread
+    /// Runs the task asynchronously.
     private void executeAsync(Runnable task) {
         executor.execute(task);
     }
 
-    /// Execute on main server thread
+    /// Runs the task on the main thread.
     private void executeSync(Runnable task) {
         if (plugin.isEnabled()) {
             plugin.getServer().getScheduler().runTask(plugin, task);
