@@ -166,7 +166,8 @@ public final class PixplazeCorePlugin extends JavaPlugin {
                     authorization.licensed(),
                     authorization.timeout(),
                     authorization.autoLogin(),
-                    authorization.useNicknameSpoofing()
+                    authorization.useNicknameSpoofing(),
+                    authorization.usePackageObfuscation()
             );
         }
 

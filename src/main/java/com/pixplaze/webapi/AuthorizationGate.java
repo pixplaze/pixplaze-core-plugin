@@ -37,6 +37,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>An unlicensed server also checks the IP (a proxy without IP forwarding confirms every session). While the
  * web-api is down a licensed server lets everyone in; an unlicensed one keeps frozen those who need a
  * confirmation, while stored-token players and the same IP play. A second join with an authorized nickname is refused.
+ *
+ * <p>With {@code authorization.use-package-obfuscation} the frozen player also sees no world: outbound
+ * packets are filtered until sign-in and re-sent on release.
  */
 public final class AuthorizationGate implements Listener, PlayerAuthorization.SignInEvents {
 
@@ -57,6 +60,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private final Duration timeout;
     private final boolean autoLogin;
     private final boolean useNicknameSpoofing;
+    private final boolean usePackageObfuscation;
 
     private final Set<UUID> frozen = ConcurrentHashMap.newKeySet();
     /// Nicknames of authorized players online, lower case → UUID: read on the async pre-login thread
@@ -74,7 +78,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
             boolean licensed,
             Duration timeout,
             boolean autoLogin,
-            boolean useNicknameSpoofing
+            boolean useNicknameSpoofing,
+            boolean usePackageObfuscation
     ) {
         this.plugin = plugin;
         this.connection = connection;
@@ -83,6 +88,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         this.timeout = timeout;
         this.autoLogin = autoLogin;
         this.useNicknameSpoofing = useNicknameSpoofing;
+        this.usePackageObfuscation = usePackageObfuscation;
         authorization.setEvents(this);
         permanentTitleSender = new PermanentTitleSender(plugin, this::freezeTick);
     }
@@ -95,6 +101,12 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         }
         if (authorizedNames.containsKey(event.getName().toLowerCase(Locale.ROOT))) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, "This player is already on the server");
+            return;
+        }
+        // Hide the world before the login packet and the first teleport go out; freeze() installs
+        // the filter again as a safety net when the connection could not be matched here.
+        if (usePackageObfuscation) {
+            Nms.installFilterFor(event.getAddress());
         }
     }
 
@@ -209,6 +221,9 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     /// Marks the player frozen and applies the freeze: blind, no gravity, hover, permanent title.
     private void freeze(Player player) {
         frozen.add(player.getUniqueId());
+        if (usePackageObfuscation) {
+            Nms.installFilter(player); // safety net for the pre-login install
+        }
         permanentTitleSender.start(player);
 
         player.addPotionEffect(new PotionEffect(
@@ -256,6 +271,12 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         player.setGravity(true);
         player.setAllowFlight(canFly);
         player.setFlying(canFly);
+
+        // The client missed the world while frozen: drop the filter and re-send everything.
+        if (usePackageObfuscation) {
+            Nms.removeFilter(player);
+            Nms.resyncWorld(player);
+        }
     }
 
     /// Renames the player back to the nickname they joined with, keeping the session UUID.
