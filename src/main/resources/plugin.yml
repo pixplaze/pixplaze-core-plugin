@@ -8,4 +8,4 @@ load: STARTUP
 commands:
   pixplaze:
     description: Pixplaze account of the player
-    usage: /<command> login|connect
+    usage: /<command> login | /<command> logout [nickname] | /<command> connect

@@ -8,16 +8,20 @@ import com.pixplaze.config.PixplazeConfig;
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.util.AddressResolver;
 import net.md_5.bungee.api.ChatColor;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -38,6 +42,11 @@ public final class PlayerAuthorization {
     public interface SignInEvents {
         void onSignedIn(UUID player);
 
+        /// With optional sign-in, there is no gameplay restriction on the logout command.
+        default boolean canLogout(Player player) { return true; }
+
+        default void onSignedOut(Player player) {}
+
         /// web-api is unreachable: the flow could not start.
         void onUnavailable(UUID player);
     }
@@ -51,6 +60,8 @@ public final class PlayerAuthorization {
     private final ExecutorService executor;
     private final Supplier<Optional<Long>> serverId;
     private final PlayerRecordStore store;
+    /// Main thread only. A forced logout invalidates an outstanding join check.
+    private final Map<UUID, Player> checking = new HashMap<>();
     /// Device flows in progress: one per player
     private final Map<UUID, CompletableFuture<AuthorizationTokenInfo>> pending = new ConcurrentHashMap<>();
     private volatile SignInEvents events = new SignInEvents() {
@@ -91,9 +102,12 @@ public final class PlayerAuthorization {
         final var name = player.getName();
         final var operator = player.isOp();
         final var trustedIp = AddressResolver.isUntrusted(plugin, player) ? null : AddressResolver.ipOf(player);
+        checking.put(id, player);
         executeAsync(() -> {
             final var check = checkOnJoin(id, name, trustedIp, operator);
             executeSync(() -> {
+                if (checking.get(id) != player) return;
+                checking.remove(id);
                 if (plugin.getServer().getPlayer(id) == player) result.accept(check);
             });
         });
@@ -101,8 +115,68 @@ public final class PlayerAuthorization {
 
     /// Main thread: the player left — the device flow is no longer needed.
     public void onQuit(Player player) {
-        Optional.ofNullable(pending.remove(player.getUniqueId()))
-                .ifPresent(future -> future.cancel(true));
+        cancelLogin(player.getUniqueId());
+    }
+
+    private void cancelLogin(UUID id) {
+        checking.remove(id);
+        Optional.ofNullable(pending.remove(id)).ifPresent(future -> future.cancel(true));
+    }
+
+    boolean canLogout(Player player) {
+        return events.canLogout(player);
+    }
+
+    /// Prefer the live connection. Search the sharded player files off both the game and network threads.
+    void logoutByName(String name, CommandSender sender) {
+        var online = plugin.getServer().getPlayerExact(name);
+        if (online != null) {
+            logout(online.getUniqueId(), online.getName(), sender);
+            return;
+        }
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                var ids = store.sessionsNamed(name);
+                executeSync(() -> {
+                    if (sender instanceof Player player && (plugin.getServer().getPlayer(player.getUniqueId()) != player
+                            || !player.isOp() || !canLogout(player))) return;
+                    if (ids.isEmpty()) sender.sendMessage("No saved Pixplaze session for " + name + ".");
+                    else if (ids.size() > 1) sender.sendMessage("Multiple saved sessions match " + name + ". No changes made.");
+                    else logout(ids.get(0), name, sender);
+                });
+            } catch (IOException | RuntimeException failure) {
+                logger.log(Level.WARNING, "Cannot find saved Pixplaze session", failure);
+                executeSync(() -> sender.sendMessage("Cannot read saved sessions. Check the server log."));
+            }
+        });
+    }
+
+    /// Block the player immediately and serialize the local reset with earlier token saves and refreshes.
+    void logout(UUID id, String name, CommandSender sender) {
+        var player = plugin.getServer().getPlayer(id);
+        if (player != null && !name.equalsIgnoreCase(player.getName())) {
+            sender.sendMessage("Player name changed. Please try again.");
+            return;
+        }
+        cancelLogin(id);
+        if (player != null) events.onSignedOut(player);
+        executeAsync(() -> {
+            final Optional<String> refresh;
+            try {
+                refresh = store.signOut(id, name);
+            } catch (RuntimeException failure) {
+                logger.log(Level.SEVERE, "Cannot clear the Pixplaze session for " + id, failure);
+                executeSync(() -> sender.sendMessage("Could not clear the saved session for " + name + ". Check the server log."));
+                return;
+            }
+            executeSync(() -> {
+                if (player != null && plugin.getServer().getPlayer(id) == player) {
+                    player.sendMessage(ChatColor.YELLOW + "You have been signed out of Pixplaze.");
+                }
+                if (sender != player) sender.sendMessage("Cleared the Pixplaze session for " + name + ".");
+            });
+            refresh.ifPresent(api::revokePlayerToken);
+        });
     }
 
     /// Main thread: `/pixplaze login` — starts the device flow and sends the link to chat.
@@ -131,6 +205,7 @@ public final class PlayerAuthorization {
 
     /// Cancels all device flows (plugin disable).
     void stop() {
+        checking.clear();
         pending.values().forEach(future -> future.cancel(true));
         pending.clear();
     }
