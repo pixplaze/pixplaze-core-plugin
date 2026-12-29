@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * join with the nickname of an authorized player is refused, so nobody can kick the real one.
  *
  * <p>web-api unreachable: a licensed server lets everyone in; a non-licensed one keeps frozen those who need a
- * confirmation, players with stored tokens and the same IP play.
+ * confirmation. Only sessions still eligible for reuse may bypass a failed token refresh.
  */
 public final class AuthorizationGate implements Listener, PlayerAuthorization.SignInEvents {
 

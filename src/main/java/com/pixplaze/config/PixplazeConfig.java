@@ -10,6 +10,7 @@ import org.bukkit.configuration.file.FileConfiguration;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Logger;
 
 public record PixplazeConfig(
         Gateway gateway,
@@ -27,6 +28,8 @@ public record PixplazeConfig(
     public static final String AUTHORIZATION_ENABLED = "authorization.enabled";
     public static final String AUTHORIZATION_TIMEOUT_MINUTES = "authorization.timeout";
     public static final String AUTHORIZATION_AUTO_LOGIN = "authorization.auto-login";
+    public static final String AUTHORIZATION_IP_SESSION_TIMEOUT = "authorization.ip-session-timeout";
+    public static final String AUTHORIZATION_REQUIRE_OPERATOR_CONFIRMATION = "authorization.require-operator-confirmation";
 
     public record Gateway(String path) {
         public static Gateway load(PixplazeCorePlugin plugin) {
@@ -105,7 +108,8 @@ public record PixplazeConfig(
         }
     }
 
-    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin) {
+    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin,
+                                Duration ipSessionTimeout, boolean requireOperatorConfirmation) {
         public static Authorization load(PixplazeCorePlugin plugin) {
             final var licensed = ServerUtils.isLicensed(plugin.getServer());
             final var config = plugin.getConfig();
@@ -124,7 +128,24 @@ public record PixplazeConfig(
             final var timeout = config.getString(AUTHORIZATION_TIMEOUT_MINUTES, "0s");
             final var autoLogin = config.getBoolean(AUTHORIZATION_AUTO_LOGIN, true);
 
-            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin);
+            final var requireOperatorConfirmation = config.getBoolean(AUTHORIZATION_REQUIRE_OPERATOR_CONFIRMATION, true);
+            final var ipSessionTimeout = config.getString(AUTHORIZATION_IP_SESSION_TIMEOUT, "24h");
+            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin,
+                    parseIpSessionTimeout(ipSessionTimeout, plugin.getLogger()), requireOperatorConfirmation);
+        }
+
+        /// A bad duration disables IP trust while keeping mandatory sign-in active.
+        static Duration parseIpSessionTimeout(String value, Logger logger) {
+            try {
+                if ("0".equals(value)) return Duration.ZERO;
+                var duration = Durations.parse(value);
+                if (!duration.isNegative()) return duration;
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                // Fall back to confirmation on every join.
+            }
+            logger.warning("Invalid " + AUTHORIZATION_IP_SESSION_TIMEOUT + " '" + value
+                    + "'. IP-based sign-in is disabled.");
+            return Duration.ZERO;
         }
     }
 
