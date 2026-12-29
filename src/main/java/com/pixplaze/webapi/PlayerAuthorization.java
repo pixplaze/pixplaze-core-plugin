@@ -35,8 +35,15 @@ import java.util.logging.Logger;
  */
 public final class PlayerAuthorization {
 
-    /// Outcome of a device flow started by {@link #startLogin}, delivered on the main thread.
+    /// Delivers the confirmation link and sign-in outcome on the main thread.
     public interface SignInEvents {
+        /// Receives the same confirmation URL that was sent to the player in chat.
+        default void onLink(Player player, String url) {}
+
+        /// Signals that an active sign-in attempt ended without issuing tokens.
+        default void onSignInFailed(UUID player) {}
+
+        /// Signals that the player's new tokens have been saved.
         void onSignedIn(UUID player);
 
         /// web-api is unreachable: the flow could not start.
@@ -52,7 +59,6 @@ public final class PlayerAuthorization {
     private final ExecutorService executor;
     private final Supplier<Optional<Long>> serverId;
     private final PlayerRecordStore store;
-    /// Device flows in progress: one per player
     private final Map<UUID, CompletableFuture<AuthorizationTokenInfo>> pending = new ConcurrentHashMap<>();
     private volatile SignInEvents events = new SignInEvents() {
         @Override
@@ -119,60 +125,78 @@ public final class PlayerAuthorization {
                 .isOperator(player.isOp())
                 .build();
         // Placeholder until the flow starts: a second command while web-api answers must not start another one
-        pending.put(player.getUniqueId(), new CompletableFuture<>());
-        executeAsync(() -> authorize(details));
+        var attempt = new CompletableFuture<AuthorizationTokenInfo>();
+        pending.put(player.getUniqueId(), attempt);
+        executeAsync(() -> authorize(details, attempt));
     }
 
     /// Cancels all device flows (plugin disable).
     void stop() {
-        pending.values().forEach(future -> future.cancel(true));
-        pending.clear();
+        pending.forEach((id, future) -> {
+            if (pending.remove(id, future)) future.cancel(true);
+        });
     }
 
-    private void authorize(MinecraftPlayerAuthorizationDetails details) {
+    /// Starts device authorization and publishes the link only while this attempt is current.
+    private void authorize(MinecraftPlayerAuthorizationDetails details,
+                           CompletableFuture<AuthorizationTokenInfo> attempt) {
         final var playerUuid = details.uuid();
         try {
             final var deviceFlow = api.authorization().player().authorize(details);
             final var deviceResponse = deviceFlow.response();
-            sendLink(playerUuid, deviceResponse.verificationUriComplete(), deviceResponse.userCode());
             final var future = deviceFlow.await(executor);
-            if (pending.replace(playerUuid, future) == null) {
+            if (!pending.replace(playerUuid, attempt, future)) {
                 future.cancel(true); // Left while the deviceFlow was starting
                 return;
             }
-            future.whenComplete((tokens, error) -> onAuthorized(details, tokens, error));
+            executeSync(() -> {
+                var player = plugin.getServer().getPlayer(playerUuid);
+                if (player == null || future.isDone() || pending.get(playerUuid) != future) return;
+                var url = ConfirmationLinks.clickable(deviceResponse.verificationUriComplete());
+                ConfirmationLinks.send(player, "Confirm the sign-in in Pixplaze", url, deviceResponse.userCode());
+                events.onLink(player, url);
+            });
+            future.whenComplete((tokens, error) -> {
+                if (pending.get(playerUuid) == future) onAuthorized(details, future, tokens, error);
+            });
         } catch (OAuthException | WebApiException e) {
-            pending.remove(playerUuid);
             logger.warning("Cannot start Pixplaze sign-in of " + details.username() + ": " + e.getMessage());
-            message(playerUuid, ChatColor.RED + "Pixplaze is unavailable, try again later.");
-            executeSync(() -> events.onUnavailable(playerUuid));
+            finish(playerUuid, attempt, ChatColor.RED + "Pixplaze is unavailable, try again later.", events::onUnavailable);
         }
     }
 
-    private void onAuthorized(MinecraftPlayerAuthorizationDetails details, AuthorizationTokenInfo tokens, Throwable error) {
+    /// Saves the issued tokens or translates the polling error into a message for the player.
+    private void onAuthorized(MinecraftPlayerAuthorizationDetails details, CompletableFuture<AuthorizationTokenInfo> attempt,
+                              AuthorizationTokenInfo tokens, Throwable error) {
         final var playerUuid = details.uuid();
-        pending.remove(playerUuid);
         if (error == null) {
             final var record = loadOrCreate(playerUuid, details.username());
             save(record.signedIn(details.ipAddress(), tokens.accessToken(), tokens.refreshToken()));
             logger.info(details.username() + " signed in to Pixplaze");
-            message(playerUuid, ChatColor.GREEN + "You are signed in to Pixplaze.");
-            executeSync(() -> events.onSignedIn(playerUuid));
+            finish(playerUuid, attempt, ChatColor.GREEN + "You are signed in to Pixplaze.", events::onSignedIn);
             return;
         }
 
         final var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-        if (cause instanceof CancellationException) {
-            return;
-        }
+        final String text;
         if (cause instanceof OAuthException oauth && oauth.error() == OAuthError.ACCESS_DENIED) {
-            message(playerUuid, ChatColor.RED + "Sign-in denied. If this player is linked to another Pixplaze profile, only that profile can confirm it.");
+            text = ChatColor.RED + "Sign-in denied. If this player is linked to another Pixplaze profile, only that profile can confirm it.";
         } else if (cause instanceof OAuthException oauth && oauth.error() == OAuthError.EXPIRED_TOKEN) {
-            message(playerUuid, ChatColor.YELLOW + "The sign-in link expired: run /pixplaze login again.");
+            text = ChatColor.YELLOW + "The sign-in link expired: run /pixplaze login again.";
         } else {
             logger.warning("Pixplaze sign-in of " + details.username() + " failed: " + cause.getMessage());
-            message(playerUuid, ChatColor.RED + "Sign-in failed, try again later.");
+            text = ChatColor.RED + "Sign-in failed, try again later.";
         }
+        finish(playerUuid, attempt, text, events::onSignInFailed);
+    }
+
+    /// Delivers the outcome only if a reconnect or retry has not replaced this attempt.
+    private void finish(UUID id, CompletableFuture<AuthorizationTokenInfo> attempt, String text, Consumer<UUID> outcome) {
+        executeSync(() -> {
+            if (!pending.remove(id, attempt)) return;
+            Optional.ofNullable(plugin.getServer().getPlayer(id)).ifPresent(player -> player.sendMessage(text));
+            outcome.accept(id);
+        });
     }
 
     private boolean checkOnJoin(Player player) {
@@ -263,13 +287,6 @@ public final class PlayerAuthorization {
     
     private boolean isPlayerAddressChanged(String ip, PlayerRecord session) {
         return ip != null && !ip.equals(session.confirmedIp());
-    }
-
-    private void sendLink(UUID id, String url, String userCode) {
-        executeSync(() -> Optional.ofNullable(plugin.getServer().getPlayer(id))
-                .ifPresent(player -> {
-                    ConfirmationLinks.send(player, "Confirm the sign-in in Pixplaze", url, userCode);
-                }));
     }
 
     private void message(UUID id, String text) {

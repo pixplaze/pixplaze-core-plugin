@@ -13,6 +13,7 @@ import com.pixplaze.events.SynchronizationEventsListener;
 import com.pixplaze.exchange.ExchangeServer;
 import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.message.ConsoleRelay;
+import com.pixplaze.qr.LoginQrCode;
 import com.pixplaze.webapi.AuthorizationGate;
 import com.pixplaze.webapi.PixplazeCommand;
 import com.pixplaze.webapi.PixplazeConnection;
@@ -35,6 +36,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private ServerStateSnapshot serverStateSnapshot;
     private Optional<PixplazeConnection> pixplazeConnection = Optional.empty();
     private Injector injector;
+    private LoginQrCode loginQrCode;
 
     public PixplazeCorePlugin() {
         super();
@@ -99,6 +101,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
     private void stopResources() {
         var failures = new IllegalStateException("Pixplaze resource cleanup failed");
         try {
+            stopResource(failures, "login QR", () -> Optional.ofNullable(loginQrCode).ifPresent(LoginQrCode::clearAll));
             stopResource(failures, "Bukkit tasks", () -> getServer().getScheduler().cancelTasks(this));
             stopResource(failures, "HTTP server",
                     () -> Optional.ofNullable(exchangeServer).ifPresent(ExchangeServer::stop));
@@ -113,6 +116,7 @@ public final class PixplazeCorePlugin extends JavaPlugin {
             stopResource(failures, "server state snapshot",
                     () -> Optional.ofNullable(serverStateSnapshot).ifPresent(ServerStateSnapshot::stop));
         } finally {
+            loginQrCode = null;
             consoleRelay = null;
             chatRelay = null;
             exchangeServer = null;
@@ -160,12 +164,14 @@ public final class PixplazeCorePlugin extends JavaPlugin {
 
     private Listener createAuthorizationResolver(PixplazeConnection connection, PixplazeConfig.Authorization authorization) {
         if (authorization.enabled()) {
+            loginQrCode = injector.getInstance(LoginQrCode.class);
             return new AuthorizationGate(
                     this,
                     connection,
                     authorization.licensed(),
                     authorization.timeout(),
-                    authorization.autoLogin()
+                    authorization.autoLogin(),
+                    loginQrCode
             );
         }
 

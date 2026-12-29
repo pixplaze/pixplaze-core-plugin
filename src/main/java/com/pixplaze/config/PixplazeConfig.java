@@ -105,7 +105,8 @@ public record PixplazeConfig(
         }
     }
 
-    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin) {
+    public record Authorization(boolean enabled, boolean licensed, Duration timeout, boolean autoLogin,
+                                boolean qrEnabled) {
         public static Authorization load(PixplazeCorePlugin plugin) {
             final var licensed = ServerUtils.isLicensed(plugin.getServer());
             final var config = plugin.getConfig();
@@ -124,7 +125,8 @@ public record PixplazeConfig(
             final var timeout = config.getString(AUTHORIZATION_TIMEOUT_MINUTES, "0s");
             final var autoLogin = config.getBoolean(AUTHORIZATION_AUTO_LOGIN, true);
 
-            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin);
+            return new Authorization(enabled, licensed, Durations.parse(timeout), autoLogin,
+                    config.getBoolean("authorization.qr.enabled", true));
         }
     }
 

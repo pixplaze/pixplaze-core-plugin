@@ -2,6 +2,7 @@ package com.pixplaze.webapi;
 
 import com.pixplaze.plugin.PixplazeCorePlugin;
 import com.pixplaze.plugin.proxy.WebChatPlayerProxy;
+import com.pixplaze.qr.LoginQrCode;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -59,6 +60,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     private final boolean licensed;
     private final Duration timeout;
     private final boolean autoLogin;
+    private final LoginQrCode loginQrCode;
 
     private final Set<UUID> frozen = ConcurrentHashMap.newKeySet();
     /// Nicknames of authorized players online, lower case → UUID: read on the async pre-login thread
@@ -71,7 +73,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
             PixplazeConnection connection,
             boolean licensed,
             Duration timeout,
-            boolean autoLogin
+            boolean autoLogin,
+            LoginQrCode loginQrCode
     ) {
         this.plugin = plugin;
         this.connection = connection;
@@ -79,6 +82,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         this.licensed = licensed;
         this.timeout = timeout;
         this.autoLogin = autoLogin;
+        this.loginQrCode = loginQrCode;
         authorization.setEvents(this);
         permanentTitleSender = new PermanentTitleSender(plugin, this::freezeTick);
     }
@@ -110,10 +114,29 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         final var player = event.getPlayer();
+        loginQrCode.clear(player);
         frozen.remove(player.getUniqueId());
         cancelKick(player.getUniqueId());
         authorizedNames.remove(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
         authorization.onQuit(player);
+    }
+
+    /// Starts the QR display only for players awaiting mandatory sign-in.
+    @Override
+    public void onLink(Player player, String url) {
+        if (isFrozen(player)) loginQrCode.show(player, url);
+    }
+
+    /// Hides the failed or expired code while keeping the player frozen.
+    @Override
+    public void onSignInFailed(UUID playerUuid) {
+        loginQrCode.hide(playerUuid);
+    }
+
+    /// Forwards client pack updates so the QR appears only after the font loads.
+    @EventHandler
+    public void onPackStatus(PlayerResourcePackStatusEvent event) {
+        loginQrCode.status(event);
     }
 
     @Override
@@ -180,12 +203,15 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     }
 
     private void freezeTick(Player player) {
-        AuthorizationTitles.sendUnauthorized(player);
+        if (!loginQrCode.showHint(player)) {
+            AuthorizationTitles.sendUnauthorized(player);
+        }
         player.setRemainingAir(player.getMaximumAir()); // Воздух всегда заполнен
         player.setFireTicks(0); // Игрок визуально перестанет гореть
     }
 
     private void release(Player player) {
+        loginQrCode.clear(player);
         cancelKick(player.getUniqueId());
         authorizedNames.put(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
         permanentTitleSender.stop(player);
