@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /// Transport of the web-api client: one {@link HttpClient}, form and JSON requests, response parsing.
@@ -36,6 +37,18 @@ final class PixplazeHttpClient {
 
     PixplazeHttpClient(String baseUrl) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+    }
+
+    /// Revoke this refresh token only. The web API accepts it as an HTTP cookie.
+    CompletableFuture<Void> signOut(String refreshToken) {
+        var request = HttpRequest.newBuilder(URI.create(baseUrl + "/auth/sign-out"))
+                .timeout(TIMEOUT)
+                .header("Cookie", "refreshToken=" + encode(refreshToken))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        return client.sendAsync(request, HttpResponse.BodyHandlers.discarding()).thenAccept(response -> {
+            if (response.statusCode() / 100 != 2) throw new WebApiException(response.statusCode(), "sign-out failed");
+        });
     }
 
     /// POST `application/x-www-form-urlencoded` to an OAuth endpoint. A 4xx response with an OAuth

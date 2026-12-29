@@ -64,6 +64,14 @@ public final class HttpPixplazeWebApi implements PixplazeWebApi {
         return authorization;
     }
 
+    /// Local logout has already completed. A gateway outage must not delay other sign-ins.
+    void revokePlayerToken(String refreshToken) {
+        http.signOut(refreshToken).exceptionally(failure -> {
+            logger.warn("Cannot revoke the player refresh token after local logout", failure);
+            return null;
+        });
+    }
+
     /// JWKS of web-api (`GET /auth/oauth/keys`): public keys to verify incoming tokens, raw JSON.
     ///
     /// @param accessToken server access token

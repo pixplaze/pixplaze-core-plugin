@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * join with the nickname of an authorized player is refused, so nobody can kick the real one.
  *
  * <p>web-api unreachable: a licensed server lets everyone in; a non-licensed one keeps frozen those who need a
- * confirmation, players with stored tokens and the same IP play.
+ * confirmation. Only sessions still eligible for reuse may bypass a failed token refresh.
  */
 public final class AuthorizationGate implements Listener, PlayerAuthorization.SignInEvents {
 
@@ -96,13 +96,13 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         final var player = event.getPlayer();
         freeze(player);
         authorization.onJoin(player, isAuthorized -> {
-            if (!player.isOnline()) {
+            if (!player.isOnline() || !isFrozen(player)) {
                 return;
             }
             if (isAuthorized) {
                 release(player);
             } else {
-                requireLogin(player);
+                requireLogin(player, autoLogin);
             }
         });
     }
@@ -110,6 +110,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         final var player = event.getPlayer();
+        permanentTitleSender.stop(player);
         frozen.remove(player.getUniqueId());
         cancelKick(player.getUniqueId());
         authorizedNames.remove(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
@@ -119,6 +120,22 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     @Override
     public void onSignedIn(UUID playerUuid) {
         Optional.ofNullable(plugin.getServer().getPlayer(playerUuid)).ifPresent(this::release);
+    }
+
+    @Override
+    public boolean canLogout(Player player) {
+        return player.getUniqueId().equals(authorizedNames.get(player.getName().toLowerCase(Locale.ROOT)));
+    }
+
+    /// Keep the connection open. A deliberate logout waits for an explicit /pixplaze login.
+    @Override
+    public void onSignedOut(Player player) {
+        authorizedNames.remove(player.getName().toLowerCase(Locale.ROOT), player.getUniqueId());
+        if (!isFrozen(player)) {
+            player.closeInventory();
+            freeze(player);
+        }
+        requireLogin(player, false);
     }
 
     @Override
@@ -136,8 +153,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         }
     }
 
-    private void requireLogin(Player player) {
-        if (autoLogin) {
+    private void requireLogin(Player player, boolean startAutomatically) {
+        if (startAutomatically) {
             player.sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze to play on this server.");
             final var playerUuid = player.getUniqueId();
             connection.startLogin(player, message -> {
@@ -149,6 +166,7 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         } else {
             player.sendMessage(ChatColor.YELLOW + "Sign in to Pixplaze to play on this server: /pixplaze login");
         }
+        cancelKick(player.getUniqueId());
         if (!timeout.isZero()) {
             final var playerUuid = player.getUniqueId();
             kicks.put(playerUuid, plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
@@ -204,8 +222,8 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
         player.setFlying(canFly);
     }
 
-    private void cancelKick(UUID playerUuuid) {
-        Optional.ofNullable(kicks.remove(playerUuuid)).ifPresent(BukkitTask::cancel);
+    private void cancelKick(UUID playerUuid) {
+        Optional.ofNullable(kicks.remove(playerUuid)).ifPresent(BukkitTask::cancel);
     }
 
     private boolean isFrozen(Object entity) {
