@@ -5,13 +5,17 @@ import com.pixplaze.api.rest.ServerController;
 import com.pixplaze.api.websocket.ChatWebSocketController;
 import com.pixplaze.api.websocket.ConsoleWebSocketController;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.qr.QrResourcePack;
+import com.pixplaze.qr.LoginQrPackFactory;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.ApiBuilder;
+import io.javalin.http.HandlerType;
 import org.slf4j.Logger;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /// Hosts the plugin's REST and WebSocket endpoints and manages their startup and shutdown.
@@ -43,7 +47,8 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
             ChatWebSocketController chat,
             String host,
             int port,
-            Logger logger
+            Logger logger,
+            Optional<QrResourcePack> qrPack
     ) {
         this.plugin = plugin;
         this.logger = logger;
@@ -51,10 +56,11 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
         this.port = port;
         this.console = console;
         this.chat = chat;
-        this.javalin = initializeJavalin(accessFilter, players, server);
+        this.javalin = initializeJavalin(accessFilter, players, server, qrPack);
     }
 
-    private Javalin initializeJavalin(AccessFilter accessFilter, PlayerController players, ServerController serverController) {
+    private Javalin initializeJavalin(AccessFilter accessFilter, PlayerController players, ServerController serverController,
+                                       Optional<QrResourcePack> qrPack) {
         return Javalin.create(config -> {
             config.startup.showJavalinBanner = false;
             config.startup.showOldJavalinVersionWarning = false;
@@ -67,8 +73,14 @@ public class JavalinExchangeServer implements ExchangeServer<Javalin> {
             });
             config.router.ignoreTrailingSlashes = true;
             config.routes.apiBuilder(() -> {
-                // Регистрация глобального фильтра "before"
-                ApiBuilder.before(accessFilter::handle);
+                ApiBuilder.before(ctx -> {
+                    // Minecraft downloads this single fixed ZIP without a bearer token.
+                    if (qrPack.isPresent() && ctx.method() == HandlerType.GET && LoginQrPackFactory.PATH.equals(ctx.path())) {
+                        ctx.contentType("application/zip").result(qrPack.get().zip()).skipRemainingHandlers();
+                        return;
+                    }
+                    accessFilter.handle(ctx);
+                });
 
                 // Регистрация контроллеров через ссылки на методы
                 players.register();

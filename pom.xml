@@ -49,6 +49,10 @@
 
                 <configuration>
                     <relocations>
+                        <relocation>
+                            <pattern>io.nayuki.qrcodegen</pattern>
+                            <shadedPattern>com.pixplaze.libs.qrcodegen</shadedPattern>
+                        </relocation>
                         <!-- Своя копия jjwt не конфликтует с jjwt других плагинов -->
                         <relocation>
                             <pattern>io.jsonwebtoken</pattern>
@@ -99,6 +103,11 @@
     </repositories>
 
     <dependencies>
+        <dependency>
+            <groupId>io.nayuki</groupId>
+            <artifactId>qrcodegen</artifactId>
+            <version>1.8.0</version>
+        </dependency>
         <!-- CORE -->
         <dependency>
             <groupId>com.pixplaze.api</groupId>

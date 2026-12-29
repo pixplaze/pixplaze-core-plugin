@@ -21,6 +21,8 @@ import com.pixplaze.exchange.JavalinExchangeServer;
 import com.pixplaze.message.BukkitChatRelay;
 import com.pixplaze.message.ConsoleRelay;
 import com.pixplaze.plugin.PixplazeCorePlugin;
+import com.pixplaze.qr.QrResourcePack;
+import com.pixplaze.qr.LoginQrPackFactory;
 import com.pixplaze.webapi.HttpPixplazeWebApi;
 import com.pixplaze.webapi.PixplazeConnection;
 import com.pixplaze.webapi.ServerCredentialsStore;
@@ -79,9 +81,17 @@ public final class PluginDependencyInjector extends AbstractModule {
         return new BukkitChatRelay(256, plugin);
     }
 
+    /// Shares one font pack between the HTTP endpoint and the login flow.
+    @Provides
+    @Singleton
+    public Optional<QrResourcePack> provideLoginQrPack() {
+        return LoginQrPackFactory.create(config, plugin.getLogger());
+    }
+
     @Provides
     @Singleton
     public ExchangeServer<Javalin> provideJavalinExchangeServer(
+            Optional<QrResourcePack> qrPack,
             PixplazeConfig.Http http,
             AccessFilter accessFilter,
             PlayerController players,
@@ -91,7 +101,7 @@ public final class PluginDependencyInjector extends AbstractModule {
             org.slf4j.Logger logger
     ) {
         return new JavalinExchangeServer(
-                plugin, accessFilter, players, server, console, chat, http.ip(), http.port(), logger
+                plugin, accessFilter, players, server, console, chat, http.ip(), http.port(), logger, qrPack
         );
     }
 
