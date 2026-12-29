@@ -19,7 +19,6 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
-import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -31,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Mandatory Pixplaze sign-in (`authorization.enabled`, п. 33–37 of the authorization design): a player without
  * a valid token is frozen — no movement, blocks, interaction, inventory, damage either way, drops, pickups,
- * vehicles, teleports, chat or commands except {@code /pixplaze login} — and kicked after the timeout. With
+ * teleports, chat or commands except {@code /pixplaze login} — and kicked after the timeout. With
  * {@code authorization.auto-login} the sign-in starts by itself on join (an operator on a server that is not
  * connected yet starts the server connection), otherwise the player types the command.
  *
@@ -312,11 +311,6 @@ public final class AuthorizationGate implements Listener, PlayerAuthorization.Si
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onDamaging(EntityDamageByEntityEvent event) {
         cancelIfFrozen(event.getDamager(), event);
-    }
-
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onVehicle(VehicleEnterEvent event) {
-        cancelIfFrozen(event.getEntered(), event);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
